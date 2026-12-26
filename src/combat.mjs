@@ -139,7 +139,19 @@ function carry(s,step=dt){
   s.assist-=h
 }
 
-export function duel(fleets,open,seed,opts={}){
+// Saves are text. JSON alone would turn Infinity into null and -0 into 0.
+const packValue=(k,v)=>v===Infinity?'Infinity':Object.is(v,-0)?'-0':v
+const unpackValue=(k,v)=>v==='Infinity'?Infinity:v==='-0'?-0:v
+// Rebuilt from the fleets, or owned by the CPU pilot or the display, so never saved.
+const derived=new Set(['cfg','gear','build','brain','tactic','warning','id','team','slot'])
+// Pass the fleets as they stood when the duel began, with the text from game.save().
+export function restore(fleets,text){
+  const saved=JSON.parse(text,unpackValue)
+  return duel(fleets,saved.open,saved.start,saved.opts,saved)
+}
+
+export function duel(fleets,open,seed,opts={},saved=null){
+  const start=seed,lead=[...open]
   let rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const teams=fleets.map((f,i)=>f.ships.map((b,j)=>b&&pilot(b,i,j)))
   const ships=teams.map((f,i)=>f[open[i]]),planet={x:W/2,y:H/2,r:74,vx:0,vy:0,g:1210000,type:6}
@@ -595,6 +607,35 @@ export function duel(fleets,open,seed,opts={}){
     }
     game.need=ships.filter(s=>s.down||s.exited).map(s=>s.team)
   }
+  const progress=['after','losses','intel','time','done','winner','need']
+  // Call between steps in a duel, not in practice. Pending events are not included: handle them first.
+  function save(){
+    const pack=s=>s&&{...Object.fromEntries(Object.entries(s).filter(([k])=>!derived.has(k))),thrust:!!s.thrust,shown:s.shown&&[...s.shown],kills:s.build.kills}
+    return JSON.stringify({start,open:lead,opts,seed,active:ships.map(s=>s.slot),teams:teams.map(f=>f.map(pack)),
+      heavy:bodies.filter(b=>b.g),rocks:bodies.filter(b=>!b.g),shots,lines,
+      waves:waves.map(w=>({...w,struck:w.struck&&[...w.struck].map(s=>[s.team,s.slot])})),
+      seen:seen.map(ids=>[...ids]),...Object.fromEntries(progress.map(k=>[k,game[k]]))},packValue)
+  }
+  // The constructor has already rebuilt the fixed scene from the starting seed.
+  function load(v){
+    seed=v.seed
+    for(const k of progress)game[k]=v[k]
+    v.teams.forEach((f,i)=>f.forEach((o,j)=>{
+      if(!o)return
+      const {kills,shown,...rest}=o,s=teams[i][j]
+      Object.assign(s,rest);s.build.kills=kills
+      if(shown)s.shown=new Set(shown)
+    }))
+    v.active.forEach((slot,i)=>ships[i]=teams[i][slot])
+    const heavy=bodies.filter(b=>b.g)
+    heavy.forEach((b,i)=>Object.assign(b,v.heavy[i]))
+    bodies.splice(0,bodies.length,...heavy,...v.rocks)
+    shots.push(...v.shots);lines.push(...v.lines)
+    waves.push(...v.waves.map(w=>w.struck?{...w,struck:new Set(w.struck.map(([i,j])=>teams[i][j]))}:w))
+    v.seen.forEach((ids,i)=>ids.forEach(id=>seen[i].add(id)))
+  }
+  game.save=save
+  if(saved)load(saved)
   return game
 }
 export const hidden=s=>s.cloak>0&&s.reveal<=0
