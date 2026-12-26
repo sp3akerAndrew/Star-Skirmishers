@@ -10,7 +10,7 @@ export type Outcome = -1 | 0 | 1;
 
 // The shared simulation is plain JavaScript, so the parts used here are declared.
 export type Pilot = {
-  id: number; team: number; slot: number; build: { name: string; kills: number; levels: Record<string, number>; w: string[] };
+  id: number; team: number; slot: number; cfg: { hp: number }; build: { name: string; kills: number; levels: Record<string, number>; w: string[] };
   gear: { id: string; r: number }[]; cool: Record<string, number>; armor: number[]; lit: number[]; shown?: Set<string>;
   thrust: boolean; approach: boolean; locked: boolean; exited?: boolean; barrierOn?: boolean;
 } & Record<'x' | 'y' | 'vx' | 'vy' | 'angle' | 'hp' | 'energy' | 'steerDir' | 'steerTime' | 'assist' | 'gain' | 'wake' | 'hold' | 'rest'

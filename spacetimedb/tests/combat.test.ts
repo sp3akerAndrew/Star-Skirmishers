@@ -210,6 +210,17 @@ it('never sends the enemy HP, battery, reserves or unused equipment', () => {
   expect(view(player('cat', 9n), server.mySnapshot)).toBeUndefined();
 });
 
+it('shows the stage of enemy damage, but not the HP behind it', () => {
+  begin();
+  const full = sight(ann).me.hp;
+  for (const [percent, damage] of [[100, 0], [77, 0], [75, 1], [52, 1], [50, 2], [27, 2], [25, 3], [12, 3], [10, 4], [1, 4]] as const) {
+    rig(save => { save.teams[0][0].hp = (full * percent) / 100; });
+    steps(4);
+    expect(sight(bob).foe.value.damage, percent + '%').toBe(damage);
+    expect(sight(bob).foe.value).not.toHaveProperty('hp');
+  }
+});
+
 it('hides a cloaked ship except while it flickers, or always at level four', () => {
   begin(ship(0, 0, 'w1', 'a1'));
   hold(ann, ABILITY, 4);

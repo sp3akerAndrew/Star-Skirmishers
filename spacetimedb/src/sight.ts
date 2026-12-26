@@ -2,7 +2,7 @@ import { t, type Infer } from 'spacetimedb/server';
 import { hidden } from '../../src/combat.mjs';
 import type { Game, Pilot } from './combat';
 
-// What one player may know about a fight. The enemy's HP, battery, reserves and unused equipment are never sent.
+// What one player may know about a fight. The enemy's exact HP, battery, reserves and unused equipment are never sent.
 
 const Place = t.object('Place', { x: t.f32(), y: t.f32() });
 
@@ -24,6 +24,8 @@ const OwnShip = t.object('OwnShip', {
 const FoeShip = t.object('FoeShip', {
   hull: t.u8(), name: t.string(), x: t.f32(), y: t.f32(), vx: t.f32(), vy: t.f32(), angle: t.f32(),
   thrust: t.bool(), engine: t.u8(), wake: t.f32(), jump: t.f32(), charge: t.f32(), ram: t.f32(), reach: t.f32(),
+  // 0 is undamaged. 1 to 4 are the stages of visible damage and smoke, below 76, 51, 26 and 11 percent HP.
+  damage: t.u8(),
   shield: t.bool(), guard: t.bool(), burn: t.bool(), flash: t.bool(), turret: t.option(t.f32()),
   // Shield sectors that were just hit. A weak one is about to fail.
   lit: t.array(t.object('LitSector', { sector: t.u8(), glow: t.f32(), weak: t.bool() })),
@@ -77,6 +79,9 @@ function ownShip(s: Pilot, keys: number): Infer<typeof OwnShip> {
   };
 }
 
+// The same limits as the damage art in src/draw.mjs.
+const damageStage = (s: Pilot) => [76, 51, 26, 11].filter(limit => (s.hp / s.cfg.hp) * 100 < limit).length;
+
 function foeShip(s: Pilot, time: number): Infer<typeof Foe> {
   if (s.hp <= 0) return { tag: 'destroyed' };
   if (s.exited) return { tag: 'escaped' };
@@ -92,7 +97,7 @@ function foeShip(s: Pilot, time: number): Infer<typeof Foe> {
     value: {
       hull, name: s.build.name, x, y, vx, vy, angle, thrust: !!s.thrust, engine: s.build.levels.s1 ?? 0, wake: s.wake,
       jump: s.jump, charge: s.charge, ram: s.ram, reach: s.ram ? s.gear.find(q => q.id === 'w15')!.r : 0,
-      shield: s.shield > 0, guard: s.guard > 0, burn: s.burn > 0, flash: s.flash > 0,
+      damage: damageStage(s), shield: s.shield > 0, guard: s.guard > 0, burn: s.burn > 0, flash: s.flash > 0,
       turret: used.includes('w6') ? s.turret : undefined,
       lit: s.lit.flatMap((glow, sector) => (glow > 0 ? [{ sector, glow, weak: s.armor[sector]! < 2 }] : [])), used,
     },
