@@ -1,8 +1,9 @@
 import { t, SenderError } from 'spacetimedb/server';
 import { factions } from '../../src/catalog.mjs';
 import { protocol } from '../../src/protocol.mjs';
-import spacetimedb, { awayTimer, fleet, match, type Ctx } from './schema';
-import { continueMatch, current, enter, isConnected, markAway, markBack, markReady, newCode, removePlayer, seatsOf, startDesign, startFight } from './flow';
+import { pickReplacement, queueKeys, tickFight } from './combat';
+import spacetimedb, { awayTimer, fightTimer, fleet, match, seatsOf, snapshot, type Ctx } from './schema';
+import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
 import { design, FleetEdit } from './shipyard';
 
 export default spacetimedb;
@@ -56,6 +57,20 @@ export const unready = spacetimedb.reducer(ctx => {
   ctx.db.seat.player.update({ ...mine, ready: false });
 });
 
+export const sendInput = spacetimedb.reducer({ from: t.u32(), keys: t.array(t.u16()) }, (ctx, { from, keys }) => {
+  queueKeys(ctx, current(ctx).mine, from, keys);
+});
+
+export const chooseReplacement = spacetimedb.reducer({ slot: t.u8() }, (ctx, { slot }) => {
+  pickReplacement(ctx, current(ctx, 'fight').mine, slot);
+});
+
+export const fightTick = spacetimedb.reducer({ onSchedule: fightTimer }, { timer: fightTimer.rowType }, (ctx, { timer }) => {
+  if (!ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('NOT ALLOWED');
+  const winner = tickFight(ctx, timer.matchId);
+  if (winner !== undefined) finishSkirmish(ctx, timer.matchId, winner);
+});
+
 export const nextSkirmish = spacetimedb.reducer(ctx => {
   const { mine, m } = current(ctx, 'results');
   if (markReady(ctx, mine)) continueMatch(ctx, m);
@@ -105,3 +120,6 @@ export const mySeats = spacetimedb.view({ name: 'my_seats', public: true }, t.ar
 
 export const myFleet = spacetimedb.view({ name: 'my_fleet', public: true }, t.option(fleet.rowType),
   ctx => ctx.db.fleet.player.find(ctx.sender) ?? undefined);
+
+export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(snapshot.rowType),
+  ctx => ctx.db.snapshot.player.find(ctx.sender) ?? undefined);

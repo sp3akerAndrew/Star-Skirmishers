@@ -1,4 +1,5 @@
-import { schema, table, t, type InferSchema, type ReducerCtx, type ViewCtx } from 'spacetimedb/server';
+import { schema, table, t, type InferSchema, type ReducerCtx, type Infer, type ViewCtx } from 'spacetimedb/server';
+import { Sight } from './sight';
 
 // All tables are private. Players read only through the views in index.ts.
 
@@ -48,9 +49,65 @@ export const awayTimer = table({ name: 'away_timer' }, {
   player: t.identity().unique(),
 });
 
-const spacetimedb = schema({ match, seat, fleet, connection, awayTimer });
+export const fight = table({ name: 'fight' }, {
+  matchId: t.u64().primaryKey(),
+  // 120 Hz steps played so far. Step `clockStep` is due at `clockAt`.
+  step: t.u32(),
+  clockAt: t.timestamp(),
+  clockStep: t.u32(),
+  // Keys held on each side, and for how many steps newer ones have been missing.
+  keys0: t.u16(),
+  keys1: t.u16(),
+  missed0: t.u32(),
+  missed1: t.u32(),
+  // Replacement ships chosen while the other player is still choosing.
+  pick0: t.option(t.u8()),
+  pick1: t.option(t.u8()),
+});
+
+// A full save of the fight, written once per second.
+export const simState = table({ name: 'sim_state' }, {
+  matchId: t.u64().primaryKey(),
+  step: t.u32(),
+  json: t.string(),
+  keys0: t.u16(),
+  keys1: t.u16(),
+  missed0: t.u32(),
+  missed1: t.u32(),
+});
+
+// Keys since the last full save, one mask per step starting at `from`.
+export const pilotInput = table({ name: 'pilot_input' }, {
+  id: t.u64().primaryKey().autoInc(),
+  matchId: t.u64().index('btree'),
+  side: t.u8(),
+  from: t.u32(),
+  keys: t.array(t.u16()),
+});
+
+export const snapshot = table({ name: 'snapshot' }, {
+  player: t.identity().primaryKey(),
+  matchId: t.u64().index('btree'),
+  step: t.u32(),
+  at: t.timestamp(),
+  // The countdown ends then, at the start of a fight and after each replacement.
+  startsAt: t.timestamp(),
+  ...Sight,
+});
+
+export const fightTimer = table({ name: 'fight_timer' }, {
+  scheduledId: t.u64().primaryKey().autoInc(),
+  scheduledAt: t.scheduleAt(),
+  matchId: t.u64().unique(),
+});
+
+const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, fightTimer });
 export default spacetimedb;
 
 type S = InferSchema<typeof spacetimedb>;
 export type Ctx = ReducerCtx<S>;
 export type ReadCtx = Ctx | ViewCtx<S>;
+export type Seat = Infer<typeof seat.rowType>;
+
+export const seatsOf = (ctx: ReadCtx, matchId: bigint): Seat[] =>
+  [...ctx.db.seat.matchId.filter(matchId)].sort((a, b) => a.side - b.side);
