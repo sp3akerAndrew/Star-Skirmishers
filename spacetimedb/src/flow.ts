@@ -1,20 +1,17 @@
 import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp, type Identity } from 'spacetimedb';
 import { commit, income, result } from '../../src/fleet.mjs';
-import { match, seat, type Ctx, type ReadCtx } from './schema';
+import { beginFight, endFight } from './combat';
+import { match, seatsOf, type Ctx, type Seat } from './schema';
 import { newFleet, type Fleet } from './shipyard';
 
 export type Match = Infer<typeof match.rowType>;
-export type Seat = Infer<typeof seat.rowType>;
 type PhaseName = Match['phase']['tag'];
 
 const ROUNDS = 5;
 const AWAY_MICROS = 30_000_000n;
 // No 0, 1, I, L or O, which are easy to misread.
 const CODE_LETTERS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-
-export const seatsOf = (ctx: ReadCtx, matchId: bigint): Seat[] =>
-  [...ctx.db.seat.matchId.filter(matchId)].sort((a, b) => a.side - b.side);
 
 /** The caller's seat and match, checked against the phases a reducer allows. */
 export function current(ctx: Ctx, ...phases: PhaseName[]): { mine: Seat; m: Match } {
@@ -70,12 +67,14 @@ export function startFight(ctx: Ctx, m: Match) {
     ctx.db.fleet.player.update({ ...row, base: json, draft: json });
   }
   enter(ctx, m, 'fight');
+  beginFight(ctx, m.id);
 }
 
 /** Called by live combat when a skirmish is decided. A winner of -1 means mutual destruction. */
 export function finishSkirmish(ctx: Ctx, matchId: bigint, winner: -1 | 0 | 1) {
   const m = ctx.db.match.id.find(matchId);
   if (m?.phase.tag !== 'fight') return;
+  endFight(ctx, matchId);
   if (winner < 0) startDesign(ctx, m, true);
   else enter(ctx, m, 'results', { history: [...m.history, winner] });
 }
@@ -96,6 +95,7 @@ export function removePlayer(ctx: Ctx, mine: Seat, ending: 'left' | 'disconnecte
   ctx.db.seat.player.delete(mine.player);
   ctx.db.fleet.player.delete(mine.player);
   ctx.db.awayTimer.player.delete(mine.player);
+  endFight(ctx, mine.matchId);
   const m = ctx.db.match.id.find(mine.matchId);
   if (!m) return;
   if (!seatsOf(ctx, m.id).length) {

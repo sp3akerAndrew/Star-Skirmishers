@@ -1,0 +1,252 @@
+import { beforeEach, expect, it } from 'vitest';
+import { ConnectionId, Timestamp } from 'spacetimedb';
+import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils';
+import spacetimedb, * as server from '../src/index';
+import { forgetFights, KEY_COUNT, type Game } from '../src/combat';
+import type { Fleet, FleetEdit } from '../src/shipyard';
+import { protocol } from '../../src/protocol.mjs';
+import { restore } from '../../src/combat.mjs';
+import { autopilot } from '../../src/cpu.mjs';
+
+const player = (name: string, connection: bigint) =>
+  TestAuth.fromJwtPayload(JSON.stringify({ iss: 'test', sub: name }), new ConnectionId(connection));
+const ann = player('ann', 1n), bob = player('bob', 2n), pilots = [ann, bob];
+const JUMP = 1 << 9, THRUST = 1, WEAPON = 1 << 3, ABILITY = 1 << 7;
+
+let test: ReturnType<typeof createModuleTestHarness<typeof spacetimedb.schemaType>>;
+const call = (p: TestAuth, reducer: any, args: object = {}) => test.withReducerTx(p, (ctx: any) => reducer(ctx, args));
+const view = (p: TestAuth, v: any): any => v(test.viewContext(p));
+const sight = (p: TestAuth) => {
+  const s = view(p, server.mySnapshot);
+  return s && { ...s, need: [...s.need] };
+};
+const phase = () => view(ann, server.myMatch)?.phase.tag;
+const fleet = (p: TestAuth) => JSON.parse(view(p, server.myFleet).base) as Fleet;
+const only = (table: any): any => [...table.iter()][0];
+const fight = () => only(test.db.fight);
+const saved = () => JSON.parse(only(test.db.simState).json);
+const wait = (micros: bigint) => test.clock.set(new Timestamp(test.clock.now().microsSinceUnixEpoch + micros));
+const tick = () => {
+  const timer = only(test.db.fightTimer);
+  if (timer) test.withReducerTx(TestAuth.internal(), (ctx: any) => (server.fightTick as any)(ctx, { timer }));
+};
+/** Runs exactly this many steps, four per tick. */
+const steps = (n: number) => {
+  for (; n > 0; n -= 4) {
+    const f = fight();
+    test.clock.set(new Timestamp(f.clockAt.microsSinceUnixEpoch + BigInt(Math.ceil(((f.step - f.clockStep + Math.min(4, n)) * 1e6) / 120))));
+    tick();
+  }
+};
+const send = (p: TestAuth, from: number, keys: number[]) => call(p, server.sendInput, { from, keys });
+const hold = (p: TestAuth, keys: number, n: number) => { for (let i = 0; i < n; i += 60) send(p, fight().step + i, Array(Math.min(60, n - i)).fill(keys)); };
+/** Changes the saved fight and makes the module load it. */
+const rig = (change: (save: any) => void) => {
+  const row = only(test.db.simState), save = JSON.parse(row.json);
+  change(save);
+  test.withReducerTx(TestAuth.internal(), (ctx: any) => {
+    ctx.db.simState.matchId.update({ ...row, json: JSON.stringify(save) });
+  });
+  forgetFights();
+};
+
+const ship = (slot: number, hull: number, ...items: string[]): FleetEdit[] =>
+  [{ tag: 'buyHull', value: { slot, hull } }, ...items.map((item): FleetEdit => ({ tag: 'addLevel', value: { slot, item } }))];
+const begin = (a = [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')], b = a) => {
+  for (const p of pilots) call(p, server.onConnect);
+  call(ann, server.createRoom, { version: protocol, name: 'ann' });
+  call(bob, server.joinRoom, { version: protocol, name: 'bob', code: view(ann, server.myMatch).code });
+  call(ann, server.pickFaction, { faction: 0 });
+  call(bob, server.pickFaction, { faction: 1 });
+  call(ann, server.submitFleet, { edits: a, lead: 0 });
+  call(bob, server.submitFleet, { edits: b, lead: 0 });
+};
+const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.snapshot, test.db.fightTimer] as any[];
+
+beforeEach(() => {
+  test = createModuleTestHarness(spacetimedb, server) as any;
+  forgetFights();
+});
+
+it('plays whole fights exactly like the local game, even when module memory is lost', () => {
+  begin([...ship(0, 0, 'w1'), ...ship(1, 2, 'w14')], [...ship(0, 2, 'w2'), ...ship(1, 0, 'w7')]);
+  // The same fight in the plain game, flown by the CPU pilots.
+  const local = restore([fleet(ann), fleet(bob)], only(test.db.simState).json) as unknown as Game;
+  let replaced = 0, ticks = 0;
+  while (phase() === 'fight') {
+    const from = fight().step, keys: number[][] = [[], []];
+    for (let i = 0; i < 4 && !local.done && !local.need.length; i++) {
+      const pair = [0, 1].map(side => {
+        const down = autopilot(local as any, side, 2) as boolean[];
+        return Array.from({ length: KEY_COUNT }, (_, k) => !!down[k]);
+      });
+      pair.forEach((down, side) => keys[side]!.push(down.reduce((m, on, k) => (on ? m | (1 << k) : m), 0)));
+      local.step(pair);
+      local.events.length = 0;
+    }
+    pilots.forEach((p, side) => send(p, from, keys[side]!));
+    if (++ticks % 17 === 0) forgetFights();
+    steps(4);
+    if (local.need.length) {
+      expect(saved()).toEqual(JSON.parse(local.save()));
+      expect(test.db.fightTimer.count()).toBe(0n);
+      for (const side of [...local.need]) {
+        const slot = local.reserves(side)[0]!.slot;
+        call(pilots[side]!, server.chooseReplacement, { slot });
+        local.replace(side, slot);
+        replaced++;
+      }
+      expect(saved()).toEqual(JSON.parse(local.save()));
+    }
+    if (ticks > 30_000) throw new Error('the fight never ended');
+  }
+  expect(local.done).toBe(true);
+  expect(replaced).toBeGreaterThan(0);
+  expect(local.winner).toBeGreaterThanOrEqual(0);
+  expect([...view(ann, server.myMatch).history]).toEqual([local.winner]);
+  expect(pilots.map(p => fleet(p).ships.map(s => s?.kills))).toEqual(local.teams.map(f => f.map(s => s?.build.kills)));
+  for (const table of fightTables()) expect(table.count()).toBe(0n);
+}, 60_000);
+
+it('counts down, follows the clock and does not race after a stall', () => {
+  begin();
+  expect(sight(ann)).toMatchObject({ step: 0, need: [], me: { slot: 0 } });
+  expect(sight(ann).startsAt.microsSinceUnixEpoch - test.clock.now().microsSinceUnixEpoch).toBe(2_500_000n);
+  wait(2_499_000n); tick();
+  expect(fight().step).toBe(0);
+  wait(101_000n); tick();
+  expect(fight().step).toBe(12);
+  wait(60_000_000n); tick();
+  expect(fight().step).toBe(72);
+  wait(100_000n); tick();
+  expect(fight().step).toBe(84);
+  expect(() => call(ann, server.fightTick, { timer: only(test.db.fightTimer) })).toThrow('NOT ALLOWED');
+});
+
+it('uses keys at their step, holds late ones for 250 ms and refuses bad ones', () => {
+  begin();
+  send(ann, 2, [THRUST]);
+  steps(4);
+  expect(sight(ann).me).toMatchObject({ keys: THRUST, thrust: true });
+  expect(sight(bob).me.keys).toBe(0);
+  steps(28);
+  expect(sight(ann).me.keys).toBe(THRUST);
+  steps(4);
+  expect(sight(ann).me.keys).toBe(0);
+  // Only the part that is still ahead counts.
+  send(ann, 34, [THRUST, THRUST, 6, 6]);
+  expect([...test.db.pilotInput.iter()].map(r => r.from)).toEqual([2, 36]);
+  send(ann, 0, [THRUST]);
+  steps(4);
+  expect(sight(ann).me.keys).toBe(6);
+  expect(() => send(ann, fight().step, [1 << 11])).toThrow('NO SUCH KEY');
+  expect(() => send(ann, fight().step, [])).toThrow('OUT OF RANGE');
+  expect(() => send(ann, fight().step, Array(61).fill(0))).toThrow('OUT OF RANGE');
+  expect(() => send(ann, fight().step + 241, [0])).toThrow('OUT OF RANGE');
+  expect(() => { for (let i = 0; i < 300; i++) send(ann, fight().step + 5, [0]); }).toThrow('TOO MANY KEYS');
+  // Old keys are removed with each full save.
+  steps(120);
+  expect(test.db.pilotInput.count()).toBe(0n);
+});
+
+it('stops for replacements until every player who needs one has chosen', () => {
+  begin();
+  expect(() => call(ann, server.chooseReplacement, { slot: 1 })).toThrow('DO NOT NEED');
+  rig(save => { for (const team of save.teams) Object.assign(team[0], { jump: 0.01 }); });
+  steps(4);
+  expect(sight(ann)).toMatchObject({ need: [0, 1], me: { exited: true }, foe: { tag: 'escaped' } });
+  expect(sight(ann).reserves.map((s: any) => s.slot)).toEqual([1]);
+  const { step } = fight();
+  send(ann, step, [THRUST]);
+  expect(test.db.pilotInput.count()).toBe(0n);
+  for (const slot of [0, 2, 9]) expect(() => call(ann, server.chooseReplacement, { slot })).toThrow('CANNOT FLY');
+  call(ann, server.chooseReplacement, { slot: 1 });
+  expect(sight(bob).need).toEqual([1]);
+  expect(test.db.fightTimer.count()).toBe(0n);
+  forgetFights();
+  call(bob, server.chooseReplacement, { slot: 1 });
+  expect(sight(bob)).toMatchObject({ need: [], step, me: { slot: 1, exited: false }, foe: { tag: 'visible' } });
+  expect(sight(bob).startsAt.microsSinceUnixEpoch).toBe(test.clock.now().microsSinceUnixEpoch + 2_500_000n);
+  steps(8);
+  expect(fight().step).toBe(step + 8);
+  // The jump key works, and the ship that escaped can come back.
+  hold(ann, JUMP, 60);
+  steps(60);
+  expect(sight(bob).foe.value.jump).toBeGreaterThan(4);
+  steps(560);
+  expect(sight(bob).need).toEqual([0]);
+  expect(sight(ann).reserves.map((s: any) => s.slot)).toEqual([0]);
+});
+
+it('replays the skirmish after mutual destruction', () => {
+  begin(ship(0, 0, 'w1'));
+  rig(save => { for (const team of save.teams) team[0].hp = 0; });
+  steps(4);
+  expect(sight(ann)).toMatchObject({ foe: { tag: 'destroyed' }, after: 357 });
+  steps(356);
+  expect(phase()).toBe('fight');
+  steps(4);
+  send(ann, 360, [THRUST]);
+  expect(phase()).toBe('design');
+  expect(view(ann, server.myMatch).replaying).toBe(true);
+  expect(fleet(ann).ships[0]!.kills).toBe(1);
+  for (const table of fightTables()) expect(table.count()).toBe(0n);
+});
+
+it('never sends the enemy HP, battery, reserves or unused equipment', () => {
+  begin([...ship(0, 0, 'w6', 'w1'), ...ship(1, 0, 'w1')], [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')]);
+  steps(4);
+  const { foe, ...rest } = sight(bob);
+  expect(foe.tag).toBe('visible');
+  expect(Object.keys(foe.value)).not.toEqual(expect.arrayContaining(['hp']));
+  for (const secret of ['hp', 'energy', 'armor', 'cool', 'cloak', 'kills', 'gear', 'slot', 'levels']) expect(foe.value).not.toHaveProperty(secret);
+  expect(foe.value).toMatchObject({ used: [], turret: undefined });
+  expect(rest).not.toHaveProperty('seed');
+  expect(sight(bob).me.hp).toBeGreaterThan(0);
+  hold(ann, WEAPON << 1, 4);
+  steps(4);
+  expect(sight(bob).foe.value.used).toEqual(['w1']);
+  expect(sight(bob).shots.some((p: any) => p.side === 0 && p.id === 'w1')).toBe(true);
+  expect(view(player('cat', 9n), server.mySnapshot)).toBeUndefined();
+});
+
+it('shows the stage of enemy damage, but not the HP behind it', () => {
+  begin();
+  const full = sight(ann).me.hp;
+  for (const [percent, damage] of [[100, 0], [77, 0], [75, 1], [52, 1], [50, 2], [27, 2], [25, 3], [12, 3], [10, 4], [1, 4]] as const) {
+    rig(save => { save.teams[0][0].hp = (full * percent) / 100; });
+    steps(4);
+    expect(sight(bob).foe.value.damage, percent + '%').toBe(damage);
+    expect(sight(bob).foe.value).not.toHaveProperty('hp');
+  }
+});
+
+it('hides a cloaked ship except while it flickers, or always at level four', () => {
+  begin(ship(0, 0, 'w1', 'a1'));
+  hold(ann, ABILITY, 4);
+  steps(4);
+  const seen = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    const { foe, events } = sight(bob);
+    seen.add(foe.tag);
+    if (foe.tag === 'flicker') expect(Object.keys(foe.value).sort()).toEqual(['angle', 'hull', 'x', 'y']);
+    if (foe.tag !== 'visible') for (const e of events) if (e.side === 0) expect(e.place).toBeUndefined();
+    steps(4);
+  }
+  expect([...seen].sort()).toEqual(['cloaked', 'flicker']);
+  expect(sight(ann).me.cloak).toBeGreaterThan(0);
+});
+
+it('ends the fight and clears it when a player leaves or stays away', () => {
+  begin();
+  steps(40);
+  call(bob, server.onDisconnect);
+  steps(40);
+  expect(phase()).toBe('fight');
+  const timer = only(test.db.awayTimer);
+  wait(30_000_000n);
+  test.withReducerTx(TestAuth.internal(), (ctx: any) => (server.awayTooLong as any)(ctx, { timer }));
+  expect(view(ann, server.myMatch)).toMatchObject({ phase: { tag: 'over' }, winner: 0, ending: { tag: 'disconnected' } });
+  for (const table of fightTables()) expect(table.count()).toBe(0n);
+  tick();
+});
