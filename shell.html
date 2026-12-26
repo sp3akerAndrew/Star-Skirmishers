@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Star Skirmishers • 1.11</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none}
+body{margin:0;color:#fff9dc;background:#010208;font-family:monospace;height:100vh;height:100dvh;display:grid;place-items:center;overflow:hidden}
+main{position:relative;width:min(100vw,177.7778vh);width:min(100vw,177.7778dvh);aspect-ratio:16/9;outline:none}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+#touch{display:none;align-items:center;justify-content:space-between;position:absolute;bottom:1%;width:84%;padding:0 1.5%}
+#touch button{width:min(7vw,12vh);height:min(7vw,12vh);border:1px solid #6dadcc;color:#d0edff;background:#0b1f3eb8;border-radius:50%;font:bold 11px monospace}
+#touch button:active{background:#ef6737}
+@media (pointer:coarse){.live #touch{display:flex}}
+@media (orientation:portrait){main{width:100vw}.live #touch{bottom:-32%;width:100%}}
+#status{position:absolute;inset:40% 0;text-align:center;letter-spacing:4px;pointer-events:none}
+</style>
+<main tabindex="0"><canvas width="1280" height="720" aria-label="Star Skirmishers 1.11. Choose Local Play or Tutorial. Press Tab for controls."></canvas>
+<div id="status">STAR SKIRMISHERS &nbsp; / &nbsp; LOADING</div>
+<div id="touch"><div><button data-k="1">◀</button><button data-k="0">▲</button><button data-k="2">▶</button></div><div><button data-k="3">W1</button><button data-k="4">W2</button><button data-k="5">W3</button><button data-k="6">W4</button><button data-k="7">A1</button><button data-k="8">A2</button><button data-k="10">A3</button><button data-k="9">J</button></div></div>
+</main>
+<script type=module>
+const sprites=await Promise.all((//ART).map(src=>!src?null:new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=src})))
+//PROGRAM
+</script></html>
