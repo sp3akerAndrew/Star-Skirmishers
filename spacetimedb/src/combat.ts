@@ -15,10 +15,10 @@ export type Pilot = {
   thrust: boolean; approach: boolean; locked: boolean; exited?: boolean; barrierOn?: boolean;
 } & Record<'x' | 'y' | 'vx' | 'vy' | 'angle' | 'hp' | 'energy' | 'steerDir' | 'steerTime' | 'assist' | 'gain' | 'wake' | 'hold' | 'rest'
   | 'turret' | 'jump' | 'ram' | 'guard' | 'charge' | 'cloak' | 'reveal' | 'shield' | 'spin' | 'silent' | 'burn' | 'rockBump' | 'bump' | 'flash', number>;
-export type Shot = { id: string; owner: number; x: number; y: number; vx: number; vy: number; r: number; age: number; life: number; faded?: boolean; full?: boolean };
+export type Shot = { id: string; owner: number; x: number; y: number; vx: number; vy: number; r: number; age: number; life: number; remaining: number; guide: number; faded?: boolean; full?: boolean };
 export type Body = { type: number; x: number; y: number; vx: number; vy: number; r: number; spin?: number };
-export type Wave = { x: number; y: number; r: number; max: number; owner: number; visual?: boolean };
-export type Line = { x: number; y: number; a: number; d: number; left: number; width?: number; color?: string; spread?: number };
+export type Wave = { x: number; y: number; r: number; max: number; v: number; owner: number; visual?: boolean };
+export type Line = { owner: number; x: number; y: number; a: number; d: number; left: number; width?: number; color?: string; spread?: number };
 export type Game = {
   time: number; theme: number; sky: number; after: number | null; done: boolean; winner: Outcome; need: number[];
   losses: { team: number; id: number; at: number }[];
@@ -146,6 +146,7 @@ export function endFight(ctx: Ctx, matchId: bigint) {
   ctx.db.fightTimer.matchId.delete(matchId);
   ctx.db.pilotInput.matchId.delete(matchId);
   ctx.db.snapshot.matchId.delete(matchId);
+  ctx.db.destroyed.matchId.delete(matchId);
 }
 
 /** Runs the steps that are due. Returns the winner once the skirmish is decided. */
@@ -183,7 +184,9 @@ export function tickFight(ctx: Ctx, matchId: bigint): Outcome | undefined {
   ctx.db.fight.matchId.update(next);
   const waiting = game.need.length > 0;
   if (waiting) ctx.db.fightTimer.matchId.delete(matchId);
-  if (waiting || step - ctx.db.simState.matchId.find(matchId)!.step >= CHECKPOINT_STEPS) {
+  const losses = game.losses.slice([...ctx.db.destroyed.matchId.filter(matchId)].length);
+  for (const l of losses) ctx.db.destroyed.insert({ id: 0n, matchId, side: l.team, at: l.at });
+  if (waiting || losses.length || step - ctx.db.simState.matchId.find(matchId)!.step >= CHECKPOINT_STEPS) {
     checkpoint(ctx, next, game);
     for (const row of rows) if (row.from + row.keys.length <= step) ctx.db.pilotInput.id.delete(row.id);
   }
@@ -196,7 +199,7 @@ function seenEvent(game: Game, side: number, e: Game['events'][number]): SeenEve
   const foe = game.ships[1 - side]!;
   // The sound still plays, but a cloaked ship's own effects must not give its position away.
   const secret = hidden(foe) && (e.ship === foe || (e.kind === 'shield' && e.t === foe.team));
-  return { kind: e.kind, side: e.ship?.team ?? e.t, jumping: (e.ship?.jump ?? 0) > 1, place: secret ? undefined : { x: e.x, y: e.y } };
+  return { kind: e.kind, side: e.ship?.team ?? e.t, own: !!e.ship, jumping: (e.ship?.jump ?? 0) > 1, place: secret ? undefined : { x: e.x, y: e.y } };
 }
 
 function recordKills(ctx: Ctx, matchId: bigint, game: Game) {

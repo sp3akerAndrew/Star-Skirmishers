@@ -123,3 +123,11 @@ export const myFleet = spacetimedb.view({ name: 'my_fleet', public: true }, t.op
 
 export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(snapshot.rowType),
   ctx => ctx.db.snapshot.player.find(ctx.sender) ?? undefined);
+
+const LossInfo = t.row('LossInfo', { id: t.u64().primaryKey(), side: t.u8(), at: t.f32() });
+
+// The game reads this over a connection with confirmed reads, and shows a ship as destroyed only then.
+export const myLosses = spacetimedb.view({ name: 'my_losses', public: true }, t.array(LossInfo), ctx => {
+  const mine = ctx.db.seat.player.find(ctx.sender);
+  return mine ? [...ctx.db.destroyed.matchId.filter(mine.matchId)].map(({ id, side, at }) => ({ id, side, at })) : [];
+});
