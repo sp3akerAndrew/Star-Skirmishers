@@ -24,7 +24,6 @@ function modesMenu(){
   modeMenu('OTHER GAME MODES','SET YOUR OWN RULES OR TRY A BUILD ON THE RANGE.',[
     ['CUSTOM SKIRMISH',()=>configure('custom')],['SANDBOX',()=>configure('sandbox')]])
 }
-function offline(){modeMenu('ONLINE DUEL','GRAY MATTERS CONNECTION IS PLANNED FOR A LATER RELEASE.',[['PLAY ON THIS COMPUTER',()=>go('local')]])}
 function configure(m){
   returnRange=false;mode=m
   options=m==='sandbox'?{bots:1,fixed:1,moving:1,behavior:3,planet:true,moon:false,rocks:4,invincible:true,infinite:false,respawn:true,free:false,skill:1}

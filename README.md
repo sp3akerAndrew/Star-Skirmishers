@@ -4,7 +4,7 @@ A local space duel for one pilot against a CPU or two pilots sharing a keyboard.
 
 ## Play
 
-Open **Star_Skirmishers_1.11.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `node build.mjs` from this directory first. The build uses Node's standard library. Node 22 or newer is recommended. No server or account is required.
+Open **Star_Skirmishers_1.11.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 
@@ -24,7 +24,7 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 
 ## Source
 
-`shell.html` supplies the canvas and touch controls. `build.mjs` inlines the PNG files in `art` and the modules in `src` into one offline HTML file. Unused sprite indices are reserved to keep the 1.1 identifiers stable.
+`shell.html` supplies the canvas and touch controls. `build.mjs` inlines the PNG files in `art`, the modules in `src` and the online connection into one HTML file. Unused sprite indices are reserved to keep the 1.1 identifiers stable.
 
 | Module | Responsibility |
 | --- | --- |
@@ -37,7 +37,7 @@ The optional `window.onSkirmishAftermath(seconds)` callback fires once on the fi
 
 ## Verify
 
-Run these commands from the project directory. Only the last test uses an external dependency. It runs the built HTML with a Canvas implementation and simulated browser input, storage and audio.
+Run these commands from the project directory. The build needs `npm ci` once, and the last test uses one more package. It runs the built HTML with a Canvas implementation and simulated browser input, storage and audio.
 
 ```sh
 node build.mjs
@@ -50,15 +50,23 @@ npm install --no-save --package-lock=false @napi-rs/canvas@0.1.100
 node tests/flows.cjs
 ```
 
-The text files under `tests` are recorded simulations. Sides use zero-based indices. For balance runs the specialist is the side opposite pairSide. These small seeded trials are regression checks and starting points for human playtests. Online and four-player games remain future work.
+The text files under `tests` are recorded simulations. Sides use zero-based indices. For balance runs the specialist is the side opposite pairSide. These small seeded trials are regression checks and starting points for human playtests. Four-player games remain future work.
 
-## Online server (in development)
+## Online play (in development)
 
-`spacetimedb/` holds a SpacetimeDB 2.19 module for online duels. It runs whole matches with the rules in `src/`: private rooms, faction picks, fleet design, live combat and results. The game's online screens are not built yet, so Online Duel is still unavailable.
+`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. To play on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
 
 ```sh
-cd spacetimedb
-npm install
-npm run check
-npm test
+spacetime start
 ```
+
+In a second terminal, publish the module and build the game. Then open the built HTML file in two browser windows and choose Online Duel in both.
+
+```sh
+npm ci --prefix spacetimedb
+spacetime publish star-skirmishers --server local --module-path spacetimedb
+npm ci
+npm run build
+```
+
+Set `SS_SERVER` and `SS_DATABASE` before building to use another server. After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.

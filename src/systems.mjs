@@ -150,5 +150,5 @@ function cockpit(g){
     label(shipTitle(s.build),590,y+(sand?258:135),c)
     if(sand){label('KILLS '+(g.destroyed||0),590,295,gold);label('ESC  REFIT',590,306,ice)}
   }
-  label('PAUSE',590,330,dim)
+  label(mode==='online'?'MENU':'PAUSE',590,330,dim)
 }

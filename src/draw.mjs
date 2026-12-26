@@ -273,7 +273,8 @@ function paintWorld(game,mini){
 }
 Object.assign(glyphs,{'%':'11120204080911',',':'00000000000604',"'":'04040800000000','(':'02040808080402',')':'08040202020408','*':'00150e1f0e1500'})
 const names=factions.map(f=>f.name),side=i=>i?'#ffab50':'#7cdeff',teamName=i=>names[faction[i?1:0]]
-const pilotName=i=>i?solo?'CPU':'P2':'P1'
+const pilotName=i=>mode==='online'?i?'FOE':'YOU':i?solo?'CPU':'P2':'P1'
+const fullName=i=>mode==='online'?online.names[i]:pilotName(i)
 const dim='#a0afc2',jade='#87f79e',paper='#e6d8b9',orange='#ffb452'
 
 function circle(x,y,r,color,fill=false){
@@ -344,8 +345,8 @@ function home(){
     }
     ctx.globalAlpha=1;shipSprite(i,0,0,0,55,145);ctx.restore()
   }
-  ;[['ONLINE DUEL','offline'],['LOCAL PLAY','local'],['OTHER GAME MODES','modes'],['TUTORIAL','academy'],['SETTINGS','settings']].forEach(([name,dest],i)=>{
-    button(name,53,318+i*70,449,55,()=>go(dest),i===1?ice:i===0?'#97a5b7':paper,3)
+  ;[['ONLINE DUEL','online'],['LOCAL PLAY','local'],['OTHER GAME MODES','modes'],['TUTORIAL','academy'],['SETTINGS','settings']].forEach(([name,dest],i)=>{
+    button(name,53,318+i*70,449,55,()=>dest==='online'?openOnline():go(dest),i<2?ice:paper,3)
   })
   rect(0,680,1280,40,'#030612');rect(30,680,1220,2,paper)
   txt('2264',39,693,paper);txt('V 1.11',1240,693,paper,2,'right')
