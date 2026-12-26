@@ -70,7 +70,7 @@ function availableExtras(){return Array.from(new Set(spareKeys)).filter(k=>!bind
 let extraKeys=availableExtras()
 function go(next){
   if(next==='launch'||next==='home'||next==='fight'&&state!=='pause'){bursts=[];rumble=0}
-  if(next==='home'){mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
+  if(next==='home'){if(mode==='online')closeOnline();mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
   state=next;targets=[];keys.clear();pendingKeys.clear();accum=0
   main.classList.toggle('live',state==='fight'&&solo)
 }
@@ -79,9 +79,9 @@ function controls(){lastScreen=state==='fight'?(mode==='academy'?'lesson':'pause
 
 let selections=[0,-1],drafts=[],releaseQueue=[],replacementSlots={}
 function choose(vsCpu){solo=vsCpu;selections=[0,solo?-1:1];go('choose')}
-function leaveChoice(){go(mode!=='standard'?'config':solo?'skill':'local')}
+function leaveChoice(){if(mode==='online')return pause();go(mode!=='standard'?'config':solo?'skill':'local')}
 function pickSide(i,n){selections[i]=n;tone(260+i*120,370+80*n,.07,.025)}
-function startSelected(){start(...selections)}
+function startSelected(){if(mode==='online')return onlinePick();start(...selections)}
 
 function start(first,second=solo?-1:1){
   selections=[first,second]
@@ -125,6 +125,7 @@ function deployScreen(i,mid){
 }
 
 function dispatch(){
+  if(mode==='online')return onlineDispatch()
   if(mode==='academy'&&deploying){if(game.replace(0,shipIndex))passLesson();return}
   if(deploying){
     replacementSlots[dock]=shipIndex
@@ -188,6 +189,7 @@ function finished(){
 }
 
 function nextOutcome(){
+  if(mode==='online')return onlineNext()
   const r=result(record,matchLen)
   if(game.winner<0)nextRound(true)
   else if(r.complete)startSelected()
@@ -204,8 +206,8 @@ function shadeTitle(title,subtitle){
 function chooseView(){
  deepSpace()
  txt('CHOOSE FACTIONS',46,39,white,5)
- txt((mode==='sandbox'?'SANDBOX':mode==='custom'?'CUSTOM':'STANDARD')+'  /  '+(solo?'VS CPU  '+difficulty[levelAI]:'LOCAL DUEL'),1230,54,paper,2,'right')
- txt('PICK ONE FLEET PER ROW. BOTH PILOTS CAN FLY THE SAME FACTION.',48,100,dim)
+ txt((mode==='sandbox'?'SANDBOX':mode==='custom'?'CUSTOM':'STANDARD')+'  /  '+(mode==='online'?'ONLINE DUEL':solo?'VS CPU  '+difficulty[levelAI]:'LOCAL DUEL'),1230,54,paper,2,'right')
+ txt(mode==='online'?'YOUR OPPONENT SEES YOUR FACTION ONCE BOTH ARE CHOSEN.':'PICK ONE FLEET PER ROW. BOTH PILOTS CAN FLY THE SAME FACTION.',48,100,dim)
  for(const [i,f] of factions.entries()){
    const x=46+i*300,c=f.color,cx=x+144
    panel(x,139,288,302,edge,'#060d1ee8');rect(x+2,139,284,4,c)
@@ -217,17 +219,23 @@ function chooseView(){
    rect(x+16,355,256,1,edge)
    label('+ '+db[f.free].name+' I',cx,375,jade,2)
    label(f.cost,cx,406,'#ffa684',2)
-   for(let j=0;j<2;j++){
+   for(let j=0;j<(mode==='online'?1:2);j++){
      const y=455+j*64,on=selections[j]===i,hue=side(j)
      const over=hot(x,y,288,53,()=>pickSide(j,i))
      panel(x,y,288,53,over?white:on?hue:edge,on?hue:over?'#233952':'#0a1425')
      const color=on?dark:over?white:dim
-     txt(j?solo?'CPU':'P2':'P1',x+16,y+20,on?dark:hue)
+     txt(j?solo?'CPU':'P2':mode==='online'?'YOU':'P1',x+16,y+20,on?dark:hue)
      txt(f.name,x+76,y+20,color)
      if(on)label('<',x+260,y+16,dark,3)
    }
  }
- button('BACK',46,606,155,54,leaveChoice,paper,3)
+ button(mode==='online'?'MENU':'BACK',46,606,155,54,leaveChoice,paper,3)
+ if(mode==='online'){
+   label(names[selections[0]],717,625,white,2)
+   button('PICK FACTION',924,601,309,64,startSelected,ice,3)
+   txt('LEFT / RIGHT  CHOOSE     ENTER  CONTINUE',47,693,dim)
+   return
+ }
  if(solo)button(selections[1]<0?'CPU RANDOM  ON':'RANDOMIZE CPU',220,606,295,54,()=>pickSide(1,-1),selections[1]<0?orange:paper,3)
  label(names[selections[0]]+' VS '+(names[selections[1]]||'RANDOM'),717,625,white,2)
  button('DESIGN FLEET',924,601,309,64,startSelected,ice,3)
@@ -246,13 +254,13 @@ function passView(){
 function resultsView(){
   const {score,winner,offer,complete}=result(record,matchLen),draw=game.winner<0
   const match=!draw&&winner>=0
-  const title=draw?'MUTUAL DESTRUCTION':match?pilotName(winner)+' WINS THE MATCH':pilotName(game.winner)+' WINS'
-  const sub=draw?'REPLAY WITH REPAIRED FLEETS AND NO NEW CREDITS':'SKIRMISH '+record.length+' / '+pilotName(game.winner)+' / '+teamName(game.winner)+' VICTORY'
+  const title=draw?'MUTUAL DESTRUCTION':match?fullName(winner)+' WINS THE MATCH':fullName(game.winner)+' WINS'
+  const sub=draw?'REPLAY WITH REPAIRED FLEETS AND NO NEW CREDITS':'SKIRMISH '+record.length+' / '+fullName(game.winner)+' / '+teamName(game.winner)+' VICTORY'
   shadeTitle(title,sub)
   for(let i=0;i<2;i++){
     const x=i?904:376
     logo(faction[i],x-(faction[i]?158:207),207)
-    label(pilotName(i),x,284,side(i),2);label(String(score[i]),x,311,side(i),12)
+    label(fullName(i),x,284,side(i),2);label(String(score[i]),x,311,side(i),12)
     if(!draw&&!complete)label('NEXT GRANT  +'+income(record,i)+' CR',x,439,white,2)
   }
   label('-',640,331,paper,6)
@@ -301,7 +309,7 @@ function pause(){
 function pauseView(){
   if(mode==='sandbox'&&pausedAt==='fight')return sandboxPause()
   if(mode==='academy')return lessonScreen()
-  shadeTitle('PAUSED','STAR SKIRMISHERS / 2264')
+  shadeTitle(mode==='online'?'MATCH MENU':'PAUSED',mode==='online'?'THE MATCH GOES ON WHILE THIS IS OPEN.':'STAR SKIRMISHERS / 2264')
   button('RESUME',424,213,432,62,pause,ice,3)
   button('CONTROLS',424,302,432,62,controls,paper,3)
   button('SOUND '+(soundOn?'ON':'OFF'),424,391,432,62,mute,paper,3)
@@ -310,16 +318,17 @@ function pauseView(){
 }
 
 function quitView(){
-  shadeTitle('LEAVE MATCH?','THIS ENDS THE CURRENT MATCH FOR BOTH SIDES.')
+  shadeTitle('LEAVE MATCH?',mode==='online'?'LEAVING NOW FORFEITS THE MATCH.':'THIS ENDS THE CURRENT MATCH FOR BOTH SIDES.')
   button('RESUME',431,277,418,65,()=>go(pausedAt),ice,3)
   button('QUIT TO MENU',431,395,418,65,()=>go('home'),paper,3)
 }
 
 function splash(){
   deepSpace();label('SKIRMISH '+(record.length+1),640,177,paper,5)
-  label(pilotName(0)+' '+teamName(0)+'  /  '+pilotName(1)+' '+teamName(1),640,260,white,3)
+  const pair=fullName(0)+' '+teamName(0)+'  /  '+fullName(1)+' '+teamName(1)
+  label(pair,640,260,white,pair.length>60?2:3)
   label(String(Math.ceil(timer)),640,368,gold,15)
-  label('ESC  PAUSE     TAB  CONTROLS',640,583,dim,2)
+  label((mode==='online'?'ESC  MENU':'ESC  PAUSE')+'     TAB  CONTROLS',640,583,dim,2)
 }
 
 function keyAction(code){
@@ -330,6 +339,7 @@ function keyAction(code){
     return
   }
   if(capture){if(code==='Escape'||code==='Tab')capture=null;else if(code!=='KeyM'&&code!=='Backquote'&&code)bind(code);return}
+  if(mode==='online'&&onlineKey(code))return
   if(code==='KeyM'){mute();return}
   if(code==='Tab'){if(state==='controls')go(lastScreen);else controls();return}
   if(state==='choose'){
@@ -337,7 +347,7 @@ function keyAction(code){
     if(code==='Enter')return startSelected()
     if(code==='KeyR'&&solo)pickSide(1,-1)
     for(const [k,key] of ['KeyA','KeyD','ArrowLeft','ArrowRight'].entries())if(key===code){
-      const i=k>>1;pickSide(i,(Math.max(0,selections[i])+(k%2?1:3))%4)
+      const i=mode==='online'?0:k>>1;pickSide(i,(Math.max(0,selections[i])+(k%2?1:3))%4)
     }
     return
   }
@@ -350,12 +360,13 @@ function keyAction(code){
     if(state==='bay'&&modal)modal=''
     else if(state==='controls')go(lastScreen)
     else if(state==='config'&&returnRange)cancelConfig()
-    else if(['local','guide','settings','academy','offline','choose','modes','config','skill'].includes(state))go('home')
+    else if(['local','guide','settings','academy','online','choose','modes','config','skill'].includes(state))go('home')
     else if(state==='lesson')go('academy')
     else if(state==='fight'&&mode==='sandbox')go('bay')
     else if(state==='fight'&&mode==='academy')go('lesson')
     else if(state==='quit')go('pause')
-    else if(!['home','resolve','results'].includes(state))pause()
+    else if(state==='over')go('home')
+    else if(!['home','resolve','results','lobby'].includes(state))pause()
     return
   }
   if(state==='home'){
@@ -373,7 +384,7 @@ window.onkeydown=e=>{
   unlock();keyAction(e.code)
 }
 window.onkeyup=e=>keys.delete(e.code)
-window.onblur=()=>{keys.clear();if(['launch','fight'].includes(state))pause()}
+window.onblur=()=>{keys.clear();if(mode!=='online'&&['launch','fight'].includes(state))pause()}
 
 function pointer(e){
   const b=cv.getBoundingClientRect()
@@ -400,7 +411,8 @@ function tick(sec){
     if(timer<=0){sec=-timer;go('fight');tone(418,880,.24,.085)}
     else if(Math.ceil(timer)!==n)tone(300,300,.1,.04)
   }
-  if(state==='fight'){
+  if(mode==='online'){if(state==='fight')onlineFight(sec)}
+  else if(state==='fight'){
     accum+=sec
     while(accum>=dt){
       const first=readKeys(0),second=solo?null:readKeys(1)
@@ -417,7 +429,7 @@ function tick(sec){
     if(p.left<=0)particles.splice(j,1)
   }
 }
-const screens={ready:readyScreen,resumeReady:readyScreen,local:localMenu,skill:skillScreen,offline,settings,modes:modesMenu,config:configScreen,academy:academyMenu,lesson:lessonScreen,home,choose:chooseView,controls:controlsView,bay,deploy:deployView,pass:passView,results:resultsView,launch:splash,pause:pauseView,quit:quitView,guide}
+const screens={ready:readyScreen,resumeReady:readyScreen,local:localMenu,skill:skillScreen,online:onlineMenu,pilot:pilotEntry,code:codeEntry,lobby:lobbyView,waiting:waitingView,over:overView,settings,modes:modesMenu,config:configScreen,academy:academyMenu,lesson:lessonScreen,home,choose:chooseView,controls:controlsView,bay,deploy:deployView,pass:passView,results:resultsView,launch:splash,pause:pauseView,quit:quitView,guide}
 
 function draw(sec){
   targets=[]
@@ -433,6 +445,7 @@ function draw(sec){
     panel(x,y,185,30,hover?white:edge,hover?'#264365':'#0c1928')
     label('TAB CONTROLS',x+92,y+9,ice,2)
   }
+  if(mode==='online')onlineBanner()
   cv.style.cursor=underneath()?'pointer':'default'
 }
 
