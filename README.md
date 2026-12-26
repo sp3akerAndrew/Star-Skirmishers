@@ -70,3 +70,24 @@ npm run build
 ```
 
 Set `SS_SERVER` and `SS_DATABASE` before building to use another server. After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
+
+## LAN battles (in development)
+
+`lan/` holds a desktop app for Windows and macOS that hosts battles on the local network, so that players need no technical setup. It carries the SpacetimeDB server, the module and the game page inside it. Press **Host a LAN battle**, then share the address or QR code. Friends with the app see the battle in their list. Friends without it open the address in a browser.
+
+The SpacetimeDB server listens on the host's own computer only. Other computers reach the small server in `lan/app/src/gate.rs`, which passes on the game page and the player connection and nothing else. Battles are kept in memory and end when the app closes.
+
+To build an installer you need [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ build tools. Run these commands on the system that the installer is for:
+
+```sh
+npm ci
+npm ci --prefix spacetimedb
+cd lan
+npm ci
+npm run prepare-files
+npm run tauri build
+```
+
+The installer is written to `lan/app/target/release/bundle`. `node lan/test/check.mjs <path to the app>` hosts a battle without a window and plays through the start of a match. The **LAN app** workflow does all of this on clean Windows and macOS machines. It does not offer the installers for download.
+
+The installers are not signed, so both systems warn about them. The Windows installer adds a firewall rule that lets computers on the local network reach the app, and the uninstaller removes it. SpacetimeDB has [its own license](https://github.com/clockworklabs/SpacetimeDB/blob/v2.19.0/LICENSE.txt), which comes with the app.
