@@ -95,13 +95,21 @@ export const snapshot = table({ name: 'snapshot' }, {
   ...Sight,
 });
 
+// Destroyed ships of the current skirmish. Written together with a full save, so a restart cannot bring one back.
+export const destroyed = table({ name: 'destroyed' }, {
+  id: t.u64().primaryKey().autoInc(),
+  matchId: t.u64().index('btree'),
+  side: t.u8(),
+  at: t.f32(),
+});
+
 export const fightTimer = table({ name: 'fight_timer' }, {
   scheduledId: t.u64().primaryKey().autoInc(),
   scheduledAt: t.scheduleAt(),
   matchId: t.u64().unique(),
 });
 
-const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, fightTimer });
+const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer });
 export default spacetimedb;
 
 type S = InferSchema<typeof spacetimedb>;

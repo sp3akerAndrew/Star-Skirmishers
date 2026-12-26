@@ -54,7 +54,7 @@ The text files under `tests` are recorded simulations. Sides use zero-based indi
 
 ## Online play (in development)
 
-`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. To play on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
+`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. The browser runs the same simulation ahead of the server, so your own ship and shots react at once, and corrects it with every update. Each player has two connections: a fast one for the fight, and one with confirmed reads for destroyed ships. To play on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
 
 ```sh
 spacetime start

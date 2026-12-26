@@ -155,7 +155,7 @@ export function duel(fleets,open,seed,opts={},saved=null){
   let rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const teams=fleets.map((f,i)=>f.ships.map((b,j)=>b&&pilot(b,i,j)))
   const ships=teams.map((f,i)=>f[open[i]]),planet={x:W/2,y:H/2,r:74,vx:0,vy:0,g:1210000,type:6}
-  const orbital=opts.planet!==false&&(opts.moon??(rnd()<.25)),spin=(rnd()>.5?1:-1)*.27
+  let orbital=opts.planet!==false&&(opts.moon??(rnd()<.25)),spin=(rnd()>.5?1:-1)*.27
   // Rejection sample on the torus. Limit disparities in access to the gravity well.
   const spot=()=>({x:rnd()*W,y:rnd()*H})
   const clear=p=>opts.planet===false||frame(planet,p).d>=500&&frame(planet,p).d<1320
@@ -170,7 +170,7 @@ export function duel(fleets,open,seed,opts={},saved=null){
     Object.assign(s,p,{angle:rnd()*TAU,vx:32*Math.cos(a),vy:32*Math.sin(a)})
   }
   const moon={x:0,y:0,vx:0,vy:0,r:22,g:105000,type:7}
-  const moonAngle=rnd()*TAU;moon.spin=spin
+  let moonAngle=rnd()*TAU;moon.spin=spin
   function orbit(time){
     const a=moonAngle+time*spin
     moon.x=planet.x+Math.cos(a)*188;moon.y=planet.y+Math.sin(a)*188
@@ -253,7 +253,7 @@ export function duel(fleets,open,seed,opts={},saved=null){
     if(o.hp<=0){bodies.splice(bodies.indexOf(o),1);effect('shatter',o)}
   }
   function trace(s,a,d,color,width=1){
-    lines.push({x:s.x,y:s.y,a,d,color,width,left:.075})
+    lines.push({x:s.x,y:s.y,a,d,color,width,left:.075,owner:s.team})
   }
   function spawn(s,q,a=s.angle,offset=0,extra={}){
     const co=Math.cos(a),si=Math.sin(a),m=(a===s.angle?s.cfg?.h/2:undefined)||23
@@ -333,7 +333,7 @@ export function duel(fleets,open,seed,opts={},saved=null){
     if(auto&&!connect)return
     if(fire){
       const spread=q.l>=3?.53:.32
-      lines.push({x:s.x,y:s.y,a:angle,d:reach,spread,left:.025,flame:true})
+      lines.push({x:s.x,y:s.y,a:angle,d:reach,spread,left:.025,flame:true,owner:s.team})
     }else trace(s,angle,auto?rel.d:reach,auto?'#fc5a54':'#64faff',2)
   }
   function fireGear(s,t,q,down,pressed){
@@ -633,6 +633,20 @@ export function duel(fleets,open,seed,opts={},saved=null){
     shots.push(...v.shots);lines.push(...v.lines)
     waves.push(...v.waves.map(w=>w.struck?{...w,struck:new Set(w.struck.map(([i,j])=>teams[i][j]))}:w))
     v.seen.forEach((ids,i)=>ids.forEach(id=>seen[i].add(id)))
+  }
+  // For predicting an online duel: goes on from what the server told this player instead of a full save.
+  game.follow=v=>{
+    Object.assign(game,{time:v.time,need:[],after:null,done:false})
+    ships.splice(0,2,...v.ships)
+    const m=v.bodies.find(b=>b.type===7&&b.g)
+    orbital=!!m
+    if(m){
+      Object.assign(moon,m);spin=m.spin
+      moonAngle=Math.atan2(moon.y-planet.y,moon.x-planet.x)-v.time*spin
+    }
+    bodies.splice(0,bodies.length,planet,...m?[moon]:[],...v.bodies.filter(b=>!b.g))
+    shots.splice(0,shots.length,...v.shots);waves.splice(0,waves.length,...v.waves)
+    lines.length=events.length=0
   }
   game.save=save
   if(saved)load(saved)
