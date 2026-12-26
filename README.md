@@ -51,3 +51,14 @@ node tests/flows.cjs
 ```
 
 The text files under `tests` are recorded simulations. Sides use zero-based indices. For balance runs the specialist is the side opposite pairSide. These small seeded trials are regression checks and starting points for human playtests. Online and four-player games remain future work.
+
+## Online server (in development)
+
+`spacetimedb/` holds a SpacetimeDB 2.19 module for online duels. It runs private rooms, faction picks, fleet design and results with the rules in `src/`. Live combat and the game's online screens are not built yet, so Online Duel is still unavailable.
+
+```sh
+cd spacetimedb
+npm install
+npm run check
+npm test
+```
