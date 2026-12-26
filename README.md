@@ -45,6 +45,7 @@ node tests/rules.mjs
 node tests/gravity.mjs
 node tests/duels.mjs
 node tests/balance.mjs
+node tests/restore.mjs
 npm install --no-save --package-lock=false @napi-rs/canvas@0.1.100
 node tests/flows.cjs
 ```
