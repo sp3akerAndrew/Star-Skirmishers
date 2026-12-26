@@ -48,6 +48,7 @@ import UnreadyReducer from "./unready_reducer";
 
 // Import all table schema definitions
 import MyFleetRow from "./my_fleet_table";
+import MyLossesRow from "./my_losses_table";
 import MyMatchRow from "./my_match_table";
 import MySeatsRow from "./my_seats_table";
 import MySnapshotRow from "./my_snapshot_table";
@@ -63,6 +64,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyFleetRow),
+  myLosses: __table({
+    name: 'my_losses',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyLossesRow),
   myMatch: __table({
     name: 'my_match',
     indexes: [

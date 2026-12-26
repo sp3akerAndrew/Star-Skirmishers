@@ -5,7 +5,7 @@ import spacetimedb, * as server from '../src/index';
 import { forgetFights, KEY_COUNT, type Game } from '../src/combat';
 import type { Fleet, FleetEdit } from '../src/shipyard';
 import { protocol } from '../../src/protocol.mjs';
-import { restore } from '../../src/combat.mjs';
+import { duel, restore } from '../../src/combat.mjs';
 import { autopilot } from '../../src/cpu.mjs';
 
 const player = (name: string, connection: bigint) =>
@@ -61,7 +61,7 @@ const begin = (a = [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')], b = a) => {
   call(ann, server.submitFleet, { edits: a, lead: 0 });
   call(bob, server.submitFleet, { edits: b, lead: 0 });
 };
-const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.snapshot, test.db.fightTimer] as any[];
+const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.snapshot, test.db.destroyed, test.db.fightTimer] as any[];
 
 beforeEach(() => {
   test = createModuleTestHarness(spacetimedb, server) as any;
@@ -249,4 +249,41 @@ it('ends the fight and clears it when a player leaves or stays away', () => {
   expect(view(ann, server.myMatch)).toMatchObject({ phase: { tag: 'over' }, winner: 0, ending: { tag: 'disconnected' } });
   for (const table of fightTables()) expect(table.count()).toBe(0n);
   tick();
+});
+
+it('saves the fight in the same call that reports a destroyed ship', () => {
+  begin();
+  steps(40);
+  rig(save => { save.teams[1][0].hp = 0; });
+  steps(4);
+  const [lost] = view(ann, server.myLosses);
+  expect(lost).toMatchObject({ side: 1, at: Math.fround(sight(ann).losses[0].at) });
+  expect(view(bob, server.myLosses)).toHaveLength(1);
+  // A restart goes back to this save, so the ship stays destroyed.
+  expect(only(test.db.simState).step).toBe(fight().step);
+  expect(saved().losses).toHaveLength(1);
+  steps(8);
+  expect(view(ann, server.myLosses)).toHaveLength(1);
+});
+
+it('sends enough for the game to predict a flight, shots included, exactly as the server plays it', () => {
+  begin([...ship(0, 0, 'w1', 'w14')]);
+  steps(8);
+  const from = sight(ann), keys = Array.from({ length: 48 }, (_, i) => THRUST | (i % 16 < 8 ? 2 : 4) | (i % 12 < 6 ? 24 : 0));
+  send(ann, from.step, keys);
+  const base = fleet(ann), game = duel([base, base], [0, 0], 1) as any, [me, foe] = game.teams.map((team: any) => team[0]);
+  const { cool, keys: used, ...own } = from.me;
+  const list = (mask: number) => Array.from({ length: KEY_COUNT }, (_, k) => !!((mask >> k) & 1));
+  Object.assign(me, own, { cool: Object.fromEntries(me.gear.map((q: any, i: number) => [q.id, cool[i]])), last: list(used) });
+  Object.assign(foe, from.foe.value, { gear: [], armor: [2, 2], lit: [0, 0], hp: 100, burn: 0, shield: 0 });
+  game.follow({ time: from.time, ships: [me, foe], shots: [], waves: [],
+    bodies: from.bodies.map((b: any) => ({ ...b, hp: Infinity, spin: from.moonSpin, g: b.type === 6 ? 1210000 : b.type === 7 && b.r === 22 ? 105000 : 0 })) });
+  for (const mask of keys) game.step([list(mask), []]);
+  steps(48);
+  const real = sight(ann);
+  for (const k of ['x', 'y', 'vx', 'vy', 'angle', 'energy']) expect(me[k]).toBeCloseTo(real.me[k], 1);
+  const mine = real.shots.filter((p: any) => p.side === 0);
+  expect(mine.length).toBeGreaterThan(2);
+  expect(game.shots).toHaveLength(mine.length);
+  mine.forEach((p: any, i: number) => { expect(game.shots[i].x).toBeCloseTo(p.x, 1); expect(game.shots[i].y).toBeCloseTo(p.y, 1); });
 });

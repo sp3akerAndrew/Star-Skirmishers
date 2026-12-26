@@ -42,7 +42,8 @@ const Foe = t.enum('Foe', {
   escaped: t.unit(),
 });
 
-const SightEvent = t.object('SightEvent', { kind: t.string(), side: t.u8(), jumping: t.bool(), place: t.option(Place) });
+// Own is true if the ship on that side caused it, not a shot or a rock.
+const SightEvent = t.object('SightEvent', { kind: t.string(), side: t.u8(), own: t.bool(), jumping: t.bool(), place: t.option(Place) });
 export type SeenEvent = Infer<typeof SightEvent>;
 
 export const Sight = {
@@ -60,10 +61,12 @@ export const Sight = {
   shots: t.array(t.object('Shot', {
     id: t.string(), side: t.u8(), x: t.f32(), y: t.f32(), vx: t.f32(), vy: t.f32(), r: t.f32(),
     age: t.f32(), life: t.f32(), faded: t.bool(), full: t.bool(),
+    // How far it can still fly and how fast it homes.
+    left: t.f32(), guide: t.f32(),
   })),
-  waves: t.array(t.object('Wave', { side: t.u8(), x: t.f32(), y: t.f32(), r: t.f32(), visual: t.bool() })),
+  waves: t.array(t.object('Wave', { side: t.u8(), x: t.f32(), y: t.f32(), r: t.f32(), max: t.f32(), speed: t.f32(), visual: t.bool() })),
   lines: t.array(t.object('Line', {
-    x: t.f32(), y: t.f32(), angle: t.f32(), length: t.f32(), left: t.f32(),
+    side: t.u8(), x: t.f32(), y: t.f32(), angle: t.f32(), length: t.f32(), left: t.f32(),
     width: t.f32(), color: t.string(), spread: t.option(t.f32()),
   })),
   events: t.array(SightEvent),
@@ -115,10 +118,11 @@ export function snapshotFor(game: Game, side: number, need: number[], keys: numb
     bodies: game.bodies.map(({ type, x, y, vx, vy, r }) => ({ type, x, y, vx, vy, r })),
     shots: game.shots.map(p => ({
       id: p.id, side: p.owner, x: p.x, y: p.y, vx: p.vx, vy: p.vy, r: p.r, age: p.age, life: p.life, faded: !!p.faded, full: !!p.full,
+      left: p.remaining, guide: p.guide,
     })),
-    waves: game.waves.filter(w => w.r > 0).map(w => ({ side: w.owner, x: w.x, y: w.y, r: w.r, visual: !!w.visual })),
+    waves: game.waves.filter(w => w.r > 0 || w.owner === side).map(w => ({ side: w.owner, x: w.x, y: w.y, r: w.r, max: w.max, speed: w.v, visual: !!w.visual })),
     lines: game.lines.map(l => ({
-      x: l.x, y: l.y, angle: l.a, length: l.d, left: l.left, width: l.width ?? 0, color: l.color ?? '', spread: l.spread,
+      side: l.owner, x: l.x, y: l.y, angle: l.a, length: l.d, left: l.left, width: l.width ?? 0, color: l.color ?? '', spread: l.spread,
     })),
     events,
   };

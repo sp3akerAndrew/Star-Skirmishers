@@ -39,6 +39,14 @@ export const Connection = __t.object("Connection", {
 });
 export type Connection = __Infer<typeof Connection>;
 
+export const Destroyed = __t.object("Destroyed", {
+  id: __t.u64(),
+  matchId: __t.u64(),
+  side: __t.u8(),
+  at: __t.f32(),
+});
+export type Destroyed = __Infer<typeof Destroyed>;
+
 // The tagged union or sum type for the algebraic type `Ending`.
 export const Ending = __t.enum("Ending", {
   Finished: __t.unit(),
@@ -156,6 +164,7 @@ export const ItemEdit = __t.object("ItemEdit", {
 export type ItemEdit = __Infer<typeof ItemEdit>;
 
 export const Line = __t.object("Line", {
+  side: __t.u8(),
   x: __t.f32(),
   y: __t.f32(),
   angle: __t.f32(),
@@ -181,6 +190,13 @@ export const Loss = __t.object("Loss", {
 });
 export type Loss = __Infer<typeof Loss>;
 
+export const LossInfo = __t.object("LossInfo", {
+  id: __t.u64(),
+  side: __t.u8(),
+  at: __t.f32(),
+});
+export type LossInfo = __Infer<typeof LossInfo>;
+
 export const Match = __t.object("Match", {
   id: __t.u64(),
   code: __t.string(),
@@ -198,6 +214,9 @@ export type Match = __Infer<typeof Match>;
 
 export const MyFleet = __t.object("MyFleet", {});
 export type MyFleet = __Infer<typeof MyFleet>;
+
+export const MyLosses = __t.object("MyLosses", {});
+export type MyLosses = __Infer<typeof MyLosses>;
 
 export const MyMatch = __t.object("MyMatch", {});
 export type MyMatch = __Infer<typeof MyMatch>;
@@ -329,12 +348,15 @@ export const Shot = __t.object("Shot", {
   life: __t.f32(),
   faded: __t.bool(),
   full: __t.bool(),
+  left: __t.f32(),
+  guide: __t.f32(),
 });
 export type Shot = __Infer<typeof Shot>;
 
 export const SightEvent = __t.object("SightEvent", {
   kind: __t.string(),
   side: __t.u8(),
+  own: __t.bool(),
   jumping: __t.bool(),
   get place() {
     return __t.option(Place);
@@ -407,6 +429,8 @@ export const Wave = __t.object("Wave", {
   x: __t.f32(),
   y: __t.f32(),
   r: __t.f32(),
+  max: __t.f32(),
+  speed: __t.f32(),
   visual: __t.bool(),
 });
 export type Wave = __Infer<typeof Wave>;
