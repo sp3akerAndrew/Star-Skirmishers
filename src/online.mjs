@@ -1,7 +1,7 @@
 import {db,hulls,factions} from './catalog.mjs'
 import {clone,purchase,sell,changeLevel} from './fleet.mjs'
 import {duel,pilot,wrap,diff,dist,clamp,hidden,TAU,W,H,dt} from './combat.mjs'
-import {protocol} from './protocol.mjs'
+import {protocol,maxLead} from './protocol.mjs'
 // Online duels. The server owns the match. This file shows it with the screens of the local game,
 // where side 0 is always you. The server may have seated you on the other side.
 const online={link:null,status:'',error:'',busy:false,key:'',seat:0,names:['',''],code:'',forfeitAt:0,sight:null,since:0,batch:[],delay:0,margin:8}
@@ -304,19 +304,28 @@ function onlineShow(sec){
   else game.events.length=0
 }
 
+/** The step to send keys for next: normally the same one, but moved when it is far from the aim, and never too far past the last news. */
+export function keyStep(step,aim,last){
+  if(step===null||Math.abs(aim-step)>30)step=Math.max(last,Math.round(aim))
+  return Math.min(step,last+maxLead)
+}
+
 function onlineFight(sec){
   const row=online.sight
   if(online.status!=='ready'||!row)return
   if(!row.need.length){
     // Play ahead of the server by the time keys take to arrive, plus some spare.
     const now=performance.now(),aim=online.clock+(now+(online.delay||100))*.12+online.margin
-    if(online.step===null||Math.abs(aim-online.step)>30){online.step=Math.max(row.step,Math.round(aim));online.batch=[]}
+    const next=keyStep(online.step,aim,row.step)
+    if(next!==online.step){online.step=next;online.batch=[]}
     // Small differences are made up by running slightly faster or slower.
     accum+=sec*(1+clamp((aim-online.step)/60,-.1,.1))
     while(accum>=dt){
       accum-=dt
       online.mask=readKeys(0).slice(0,11).reduce((all,down,k)=>down?all|1<<k:all,0)
       pendingKeys.clear()
+      // The server has paused, or its news is held up. It would refuse keys from here on.
+      if(online.step>=row.step+maxLead)continue
       online.keys.set(online.step++,online.mask);online.batch.push(online.mask)
     }
     if(online.batch.length>=4){
