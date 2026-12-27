@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: lan-app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
