@@ -1,8 +1,8 @@
 import {readFileSync as get,writeFileSync as put} from 'node:fs'
 import {build} from 'esbuild'
 const read=path=>get(path,'utf8')
-// Online play connects here. A local server is the default until the game has a host.
-const server={uri:process.env.SS_SERVER||'ws://127.0.0.1:3000',database:process.env.SS_DATABASE||'star-skirmishers'}
+// Online play connects here. The main server is the default.
+const server={uri:process.env.SS_SERVER||'wss://maincloud.spacetimedb.com',database:process.env.SS_DATABASE||'star-skirmishers'}
 const net=await build({entryPoints:['net/server.mjs'],bundle:true,minify:true,write:false,format:'iife',globalName:'spacetime',platform:'browser',target:'es2022',legalComments:'none'})
 const network=net.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'\nconst onlineServer='+JSON.stringify(server)
 const code=[network,...['catalog','protocol','fleet','combat','cpu','draw','bay','modes','training','systems','online','app'].map(name=>read('src/'+name+'.mjs').replace(/^export /gm,'').replace(/^import .*$/gm,''))].join('\n;\n')

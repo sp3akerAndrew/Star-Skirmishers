@@ -41,10 +41,10 @@ export function fleetEdits(from,to){
 }
 
 function onlineToken(value){
-  // One player per tab, so two windows on the same computer can play each other. A reload keeps the player.
+  // One player per tab, so two windows on the same computer can play each other. A reload keeps the player. Servers don't accept each other's players.
   try{
-    if(value===undefined)return sessionStorage.getItem(pilotKey)
-    sessionStorage.setItem(pilotKey,value)
+    if(value===undefined)return sessionStorage.getItem(pilotKey+onlineServer.uri)
+    sessionStorage.setItem(pilotKey+onlineServer.uri,value)
   }catch{}
 }
 
