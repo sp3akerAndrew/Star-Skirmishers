@@ -33,7 +33,7 @@ pub fn run() -> bool {
 }
 
 async fn host(local: bool, invite: bool) -> anyhow::Result<()> {
-    let dir = std::env::temp_dir().join(format!("star-skirmishers-lan-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("star-skirmishers-private-server-{}", std::process::id()));
     let (listen, network) = if local { (Ipv4Addr::LOCALHOST, None) } else { (Ipv4Addr::UNSPECIFIED, Some(Arc::new(Network::listen()?))) };
     let mut hosted = Host::start(&dir, listen, network).await?;
     if invite {

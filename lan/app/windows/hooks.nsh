@@ -6,13 +6,13 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Star Skirmishers LAN"'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Star Skirmishers - Private Server"'
   Pop $0
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Star Skirmishers LAN" dir=in action=allow program="$INSTDIR\star-skirmishers-lan.exe" remoteip=localsubnet profile=any'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Star Skirmishers - Private Server" dir=in action=allow program="$INSTDIR\star-skirmishers-private-server.exe" remoteip=localsubnet profile=any'
   Pop $0
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Star Skirmishers LAN"'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Star Skirmishers - Private Server"'
   Pop $0
 !macroend

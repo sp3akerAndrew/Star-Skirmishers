@@ -1,7 +1,7 @@
 [package]
-name = "star-skirmishers-lan"
+name = "star-skirmishers-private-server"
 version = "1.11.0"
-description = "Hosts Star Skirmishers battles on the local network"
+description = "Star Skirmishers - Private Server"
 edition = "2021"
 publish = false
 
