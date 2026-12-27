@@ -1,0 +1,49 @@
+name: Web page
+
+# Publishes the game to https://sp3akerandrew.github.io/Star-Skirmishers/ after every change to multiplayer.
+# It plays on the main server, so publish the module there first when the protocol number changes.
+on:
+  push:
+    branches: [multiplayer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Copies of this repository don't publish a page of their own.
+    if: github.repository == 'sp3akerAndrew/Star-Skirmishers' && github.ref == 'refs/heads/multiplayer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: node build.mjs
+      - run: |
+          node tests/rules.mjs
+          node tests/restore.mjs
+          node tests/online.mjs
+      - run: |
+          mkdir site
+          cp Star_Skirmishers_1.11.html site/index.html
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        id: deploy
