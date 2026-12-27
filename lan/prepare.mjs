@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {notices} from './notices.mjs'
 
 const version='2.19.0'
 // From the release page. A download that differs is refused.
@@ -56,6 +57,8 @@ else{
   for(const name of names)chmodSync(name,0o755)
 }
 copyFileSync(await download(`https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/v${version}/LICENSE.txt`,licenseHash,join(cache,'LICENSE.txt')),join(files,'SpacetimeDB-LICENSE.txt'))
+
+writeFileSync(join(files,'Library-Licenses.txt'),notices(root,system==='windows'?['x86_64-pc-windows-msvc']:['aarch64-apple-darwin','x86_64-apple-darwin']))
 
 // The module.
 const cli=join(unpacked[system==='macos'&&process.arch==='x64'?1:0],'spacetimedb-cli'+exe)

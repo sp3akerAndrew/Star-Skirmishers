@@ -144,7 +144,7 @@ async fn quit(app: AppHandle, state: State<'_, App>) -> Result<(), String> {
 
 #[tauri::command]
 fn license() -> &'static str {
-    include_str!("../files/SpacetimeDB-LICENSE.txt")
+    concat!(include_str!("../files/SpacetimeDB-LICENSE.txt"), "\n\n", include_str!("../files/Library-Licenses.txt"))
 }
 
 fn main() {

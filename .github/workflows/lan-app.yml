@@ -61,7 +61,7 @@ jobs:
           hdiutil detach /tmp/dmg
           app="/Applications/Star Skirmishers - Private Server.app/Contents"
           codesign --verify --deep --strict --verbose=2 "$app/.."
-          lipo -archs "$app/MacOS/star-skirmishers-private-server" "$app/MacOS/star-skirmishers-server"
+          for file in star-skirmishers-private-server star-skirmishers-server; do lipo -archs "$app/MacOS/$file"; done
           otool -l "$app/MacOS/star-skirmishers-server" | grep -E 'minos|version 1' | sort | uniq -c
           plutil -p "$app/Info.plist"
           echo "APP=$app/MacOS/star-skirmishers-private-server" >> "$GITHUB_ENV"
