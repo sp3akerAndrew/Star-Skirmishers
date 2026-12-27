@@ -63,7 +63,8 @@ try{
 
   const page=await fetch(url+'/')
   assert.equal(page.status,200);assert.match(page.headers.get('content-type'),/text\/html/)
-  assert.match(await page.text(),/onlineServer=\{uri:location\.origin/)
+  const game=await page.text()
+  assert.match(game,/onlineServer=\{uri:location\.origin/);assert.doesNotMatch(game,/maincloud/)
   console.log('ok  the game page is served and connects back to its own address')
 
   for(const [method,path] of [['PUT','/v1/database/star-skirmishers'],['DELETE','/v1/database/star-skirmishers'],['POST','/v1/database'],['POST','/v1/identity'],

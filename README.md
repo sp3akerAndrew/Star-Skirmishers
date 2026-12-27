@@ -55,22 +55,22 @@ The text files under `tests` are recorded simulations. Sides use zero-based indi
 
 ## Online play (in development)
 
-`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. The browser runs the same simulation ahead of the server, so your own ship and shots react at once, and corrects it with every update. Each player has two connections: a fast one for the fight, and one with confirmed reads for destroyed ships. To play on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
+`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. The browser runs the same simulation ahead of the server, so your own ship and shots react at once, and corrects it with every update. Each player has two connections: a fast one for the fight, and one with confirmed reads for destroyed ships. The built game plays on the main server, the `star-skirmishers` database on SpacetimeDB Maincloud. To try changes to the module on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
 
 ```sh
 spacetime start
 ```
 
-In a second terminal, publish the module and build the game. Then open the built HTML file in two browser windows and choose Online Duel in both.
+In a second terminal, publish the module and build the game for the local server. Then open the built HTML file in two browser windows and choose Online Duel in both.
 
 ```sh
 npm ci --prefix spacetimedb
 spacetime publish star-skirmishers --server local --module-path spacetimedb
 npm ci
-npm run build
+SS_SERVER=ws://127.0.0.1:3000 npm run build
 ```
 
-Set `SS_SERVER` and `SS_DATABASE` before building to use another server. After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
+In PowerShell, run `$env:SS_SERVER='ws://127.0.0.1:3000'` first and then `npm run build`. `SS_DATABASE` sets another database name. A build without `SS_SERVER` uses the main server, so publish the module there with `--server maincloud` before you share a game built with a new `protocol` number. After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
 
 ## Private servers (in development)
 
