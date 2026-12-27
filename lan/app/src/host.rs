@@ -6,12 +6,14 @@ use anyhow::Result;
 
 use crate::{
     gate::{Card, Gate},
+    internet::Invitation,
     network::{computer_name, Network, APP},
     server::Server,
 };
 
 pub struct Host {
     pub card: Card,
+    pub invitation: Option<Invitation>,
     pub gate: Gate,
     pub server: Server,
     announced: Option<(Arc<Network>, String)>,
@@ -26,7 +28,7 @@ impl Host {
         let gate = Gate::open(listen, server.address, card.clone()).await?;
         // Friends can still use the address if the announcement fails.
         let announced = network.and_then(|n| n.announce(&card, gate.port).ok().map(|name| (n, name)));
-        Ok(Self { card, gate, server, announced })
+        Ok(Self { card, invitation: None, gate, server, announced })
     }
 }
 

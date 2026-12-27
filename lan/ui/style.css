@@ -29,8 +29,9 @@ li{margin-bottom:6px}
 #battles span{overflow-wrap:anywhere}
 #battles small{display:block;color:var(--dim)}
 #direct{margin-top:26px}
-#direct label{display:block;margin-bottom:6px;color:var(--dim)}
-#direct div{display:flex;gap:8px}
+#direct label,#internet label{display:block;margin-bottom:6px;color:var(--dim)}
+#internet{margin-top:18px}
+.row{display:flex;gap:8px}
 input{flex:1;min-width:0;font:inherit;color:var(--white);background:#010208;border:2px solid var(--edge);padding:8px 10px}
 .error{margin-top:14px;color:var(--red)}
 .note,#others,footer,#none{color:var(--dim);font-size:13px}

@@ -77,6 +77,8 @@ Set `SS_SERVER` and `SS_DATABASE` before building to use another server. After c
 
 The SpacetimeDB server listens on the host's own computer only. Other computers reach the small server in `lan/app/src/gate.rs`, which passes on the game page and the player connection and nothing else. Battles are kept in memory and end when the app closes.
 
+**Invite someone over the internet** makes a one-time code for friends elsewhere, who need the app too. [iroh](https://www.iroh.computer) connects the two computers directly if it can, and otherwise through a free public relay. The connection is encrypted between the two apps, reaches only the game, and closes with the battle. The public relays are meant for development and testing, so a wide release needs its own.
+
 To build an installer you need [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ build tools. Run these commands on the system that the installer is for:
 
 ```sh
