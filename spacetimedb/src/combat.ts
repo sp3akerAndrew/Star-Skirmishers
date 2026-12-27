@@ -1,6 +1,7 @@
 import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp } from 'spacetimedb';
 import { duel, hidden, restore } from '../../src/combat.mjs';
+import { maxLead } from '../../src/protocol.mjs';
 import { fight, seatsOf, type Ctx, type Seat } from './schema';
 import type { Fleet } from './shipyard';
 import { snapshotFor, type SeenEvent } from './sight';
@@ -39,7 +40,7 @@ const CHECKPOINT_STEPS = 120;
 const MAX_STEPS_PER_TICK = 60;
 // Late keys: hold the last ones for 250 ms, then release them.
 const HOLD_STEPS = 30;
-const MAX_BATCH = 60, MAX_LEAD = 240, MAX_QUEUED = 240;
+const MAX_BATCH = 60, MAX_LEAD = maxLead + 60, MAX_QUEUED = 240;
 // Thrust, two turns, four weapons, two abilities, jump and the third ability.
 export const KEY_COUNT = 11;
 
