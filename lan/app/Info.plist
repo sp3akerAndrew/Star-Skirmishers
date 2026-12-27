@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Star Skirmishers LAN finds battles on your network and lets friends join yours.</string>
+  <string>Star Skirmishers - Private Server finds battles on your network and lets friends join yours.</string>
   <key>NSBonjourServices</key>
   <array>
     <string>_starskirmish._tcp</string>

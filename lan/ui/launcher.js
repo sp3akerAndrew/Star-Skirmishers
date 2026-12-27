@@ -10,6 +10,7 @@ function show(hosted){
   $('address').textContent=first?'http://'+first:'No network found. Connect to Wi-Fi or plug in a cable.'
   // The code is an SVG drawn by the app itself from the address.
   $('qr').innerHTML=hosted.qr||'';$('qr').hidden=!hosted.qr
+  $('code').value=hosted.invite||'';$('invited').hidden=!hosted.invite;$('getCode').hidden=!!hosted.invite
   say('others',others.length?'If that does not open, try '+others.join(' or ')+'.':'')
 }
 
@@ -20,6 +21,16 @@ $('start').onclick=async()=>{
   $('start').disabled=false;$('starting').hidden=true
 }
 $('stop').onclick=async()=>{await invoke('stop_hosting');show(null)}
+$('getCode').onclick=async()=>{
+  $('getCode').disabled=true;$('getCode').textContent='Connecting\u2026';say('inviteError')
+  try{show(await invoke('invite'))}catch(e){say('inviteError','The internet invite did not work: '+e)}
+  $('getCode').disabled=false;$('getCode').textContent='Invite someone over the internet'
+}
+$('copy').onclick=async()=>{
+  $('code').select()
+  try{await navigator.clipboard.writeText($('code').value)}catch{document.execCommand('copy')}
+  $('copy').textContent='Copied';setTimeout(()=>{$('copy').textContent='Copy'},2000)
+}
 $('play').onclick=()=>invoke('play').catch(e=>say('joinError',e))
 
 async function join(address,button){

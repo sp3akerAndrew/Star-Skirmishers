@@ -3,7 +3,7 @@ import {build} from 'esbuild'
 const read=path=>get(path,'utf8')
 // Online play connects here. The main server is the default.
 const server={uri:process.env.SS_SERVER||'wss://maincloud.spacetimedb.com',database:process.env.SS_DATABASE||'star-skirmishers'}
-// SS_SERVER=page connects to the address that served the page. The LAN app is built that way.
+// SS_SERVER=page connects to the address that served the page. The private server app is built that way.
 const address=server.uri==='page'?`{uri:location.origin.replace(/^http/,'ws'),database:${JSON.stringify(server.database)}}`:JSON.stringify(server)
 const net=await build({entryPoints:['net/server.mjs'],bundle:true,minify:true,write:false,format:'iife',globalName:'spacetime',platform:'browser',target:'es2022',legalComments:'none'})
 const network=net.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'\nconst onlineServer='+address

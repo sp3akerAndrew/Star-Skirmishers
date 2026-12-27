@@ -1,10 +1,11 @@
-// Collects everything the LAN app carries inside it: the SpacetimeDB server, the built module and the game page.
+// Collects everything the private server app carries inside it: the SpacetimeDB server, the built module and the game page.
 // Usage: node prepare.mjs [windows|macos]   (the default is this computer's system)
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {notices} from './notices.mjs'
 
 const version='2.19.0'
 // From the release page. A download that differs is refused.
@@ -20,7 +21,7 @@ const licenseHash='a9e87e4e8546e45169d282976a1e2a92f9704de27bd2dd1082abafbda8e8b
 const lan=dirname(fileURLToPath(import.meta.url)),root=dirname(lan)
 const cache=join(lan,'.cache'),binaries=join(lan,'app','binaries'),files=join(lan,'app','files')
 const system=process.argv[2]||{win32:'windows',darwin:'macos'}[process.platform]
-if(!releases[system])throw Error('The LAN app is built for windows or macos.')
+if(!releases[system])throw Error('The private server app is built for windows or macos.')
 const run=(command,args,options={})=>execFileSync(command,args,{stdio:'inherit',cwd:root,...options})
 for(const dir of [cache,binaries,files])mkdirSync(dir,{recursive:true})
 
@@ -56,6 +57,8 @@ else{
   for(const name of names)chmodSync(name,0o755)
 }
 copyFileSync(await download(`https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/v${version}/LICENSE.txt`,licenseHash,join(cache,'LICENSE.txt')),join(files,'SpacetimeDB-LICENSE.txt'))
+
+writeFileSync(join(files,'Library-Licenses.txt'),notices(root,system==='windows'?['x86_64-pc-windows-msvc']:['aarch64-apple-darwin','x86_64-apple-darwin']))
 
 // The module.
 const cli=join(unpacked[system==='macos'&&process.arch==='x64'?1:0],'spacetimedb-cli'+exe)
