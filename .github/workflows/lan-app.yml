@@ -1,0 +1,79 @@
+name: LAN app
+# Builds the installers, installs them on a clean machine and plays through the start of a match.
+on:
+  workflow_dispatch:
+  push:
+    branches: [multiplayer, 'claude/lan-**']
+    paths: ['lan/**', 'src/**', 'net/**', 'spacetimedb/**', 'build.mjs', 'shell.html', '.github/workflows/lan-app.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lan-app-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, args: '' }
+          - { name: macOS, os: macos-15-intel, args: '--target universal-apple-darwin' }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            lan/app/target
+          key: lan-${{ runner.os }}-${{ hashFiles('lan/app/Cargo.lock') }}
+      - run: npm ci && npm ci --prefix spacetimedb && npm ci --prefix lan
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm run prepare-files
+        working-directory: lan
+      - run: npm run tauri build -- --ci ${{ matrix.args }} -- --locked
+        working-directory: lan
+
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item lan/app/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $app = 'C:\Program Files\Star Skirmishers LAN'
+          Get-ChildItem $app | Format-Table Name, Length
+          netsh advfirewall firewall show rule name="Star Skirmishers LAN" verbose
+          if ($LASTEXITCODE) { throw 'The firewall rule is missing' }
+          "APP=$app\star-skirmishers-lan.exe" >> $env:GITHUB_ENV
+      - name: Install on macOS
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach lan/app/target/universal-apple-darwin/release/bundle/dmg/*.dmg -mountpoint /tmp/dmg -nobrowse
+          cp -R "/tmp/dmg/Star Skirmishers LAN.app" /Applications/
+          hdiutil detach /tmp/dmg
+          app="/Applications/Star Skirmishers LAN.app/Contents"
+          codesign --verify --deep --strict --verbose=2 "$app/.."
+          lipo -archs "$app/MacOS/star-skirmishers-lan" "$app/MacOS/star-skirmishers-server"
+          otool -l "$app/MacOS/star-skirmishers-server" | grep -E 'minos|version 1' | sort | uniq -c
+          plutil -p "$app/Info.plist"
+          echo "APP=$app/MacOS/star-skirmishers-lan" >> "$GITHUB_ENV"
+      - name: Play through the installed app
+        run: node lan/test/check.mjs "$APP" --network
+      - name: Uninstall on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process 'C:\Program Files\Star Skirmishers LAN\uninstall.exe' -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          netsh advfirewall firewall show rule name="Star Skirmishers LAN"
+          if (!$LASTEXITCODE) { throw 'The firewall rule was left behind' }
+          if (Test-Path 'C:\Program Files\Star Skirmishers LAN\star-skirmishers-lan.exe') { throw 'The app was left behind' }
+          exit 0

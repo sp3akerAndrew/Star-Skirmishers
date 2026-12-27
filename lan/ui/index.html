@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Star Skirmishers LAN</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <h1>Star Skirmishers <span>LAN</span></h1>
+</header>
+<main>
+  <section id="host" aria-live="polite">
+    <div id="closed">
+      <h2>Host a battle</h2>
+      <p>Your computer runs the game for you and one friend, or several pairs of friends. Everyone needs to be on the same Wi-Fi or network.</p>
+      <button id="start" class="main">Host a LAN battle</button>
+      <p id="starting" hidden>Starting the game server. This can take a few seconds.</p>
+      <p id="hostError" class="error" hidden></p>
+    </div>
+    <div id="open" hidden>
+      <h2>Your battle is open</h2>
+      <p>Friends with this app see <strong id="hostName"></strong> in their list. Anyone else opens this address in a browser, or scans the code:</p>
+      <div id="address"></div>
+      <div id="invite">
+        <div id="qr" role="img" aria-label="QR code of the address"></div>
+        <ol>
+          <li>Press Play and choose <b>Online Duel</b>, then <b>Create Room</b>.</li>
+          <li>Tell your friend the room code.</li>
+          <li>Your friend chooses <b>Online Duel</b>, then <b>Join Room</b>.</li>
+        </ol>
+      </div>
+      <p id="others" hidden></p>
+      <button id="play" class="main">Play</button>
+      <button id="stop">Stop hosting</button>
+      <p class="note">Keep this app open while you play. Closing it ends the battle for everyone.</p>
+    </div>
+  </section>
+  <section id="join">
+    <h2>Nearby battles</h2>
+    <ul id="battles"></ul>
+    <p id="none">Searching your network&hellip;</p>
+    <form id="direct">
+      <label for="typed">Not listed? Type the host's address</label>
+      <div><input id="typed" placeholder="192.168.1.20:47600" autocomplete="off" spellcheck="false"><button>Join</button></div>
+    </form>
+    <p id="joinError" class="error" role="alert" hidden></p>
+  </section>
+</main>
+<footer>Includes SpacetimeDB 2.19.0 by Clockwork Laboratories. <button id="showLicense" class="link">License</button></footer>
+<dialog id="license"><pre></pre><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="leave">
+  <h2>Stop the battle and quit?</h2>
+  <p>Everyone who is playing on your computer will be disconnected.</p>
+  <form method="dialog"><button id="quit" class="main">Stop and quit</button> <button>Keep playing</button></form>
+</dialog>
+<script src="launcher.js"></script>
+</html>

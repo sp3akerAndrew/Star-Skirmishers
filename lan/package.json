@@ -1,0 +1,14 @@
+{
+  "name": "star-skirmishers-lan",
+  "version": "1.11.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare-files": "node prepare.mjs",
+    "check": "node test/check.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}
