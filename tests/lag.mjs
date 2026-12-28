@@ -3,7 +3,7 @@
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
-import {duel,diff,TAU} from '../src/combat.mjs'
+import {duel,diff,TAU,frame} from '../src/combat.mjs'
 import {fleet,purchase,changeLevel} from '../src/fleet.mjs'
 
 const stub={name:'stub',setup(b){
@@ -31,8 +31,11 @@ async function open(link){
 }
 
 /** way(t) is the delay in ms of something sent at t ms. Nothing overtakes what was sent before it. */
-async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
+async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''}){
   const chance=random(7),fleets=[0,1].map(()=>{const f=fleet(2000,6,false,1);f.cash=5000;purchase(f,0,1);for(const k of ['w13','s1'])changeLevel(f,0,k);return f})
+  if(attack)for(const k of [attack,'s1','s1'])changeLevel(fleets[1],0,k)
+  // How far from the enemy each new shot is first drawn, and the farthest that a shot moves in one frame.
+  const first=[];let youngest=0,last=null,leap=0
   const server=duel(fleets,[0,0],5),ahead=5e6,starts=2500,queue=new Map(),events=[[],[]]
   let step=0,held=0,missed=0,ticks=0,used=[],refused=0,lastDown=0,lastUp=0,o,row=null
   const mail=[],post=(at,run)=>{mail.push({at,run});mail.sort((a,b)=>a.at-b.at)}
@@ -72,10 +75,12 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
       for(let n=0;n<due;n++){
         const k=queue.get(step);queue.delete(step)
         if(k!==undefined){held=k;missed=0}else if(++missed>30)held=0
-        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),[]]);step++
+        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>!!attack&&(i===4?step%150<20:i===2?attack!=='w6'&&step%400<200:i===0))]);step++
         for(const e of server.events)events[0].push({kind:e.kind,side:e.ship?.team??e.t,own:!!e.ship,jumping:false,place:{x:e.x,y:e.y}})
         server.events.length=0
         for(const s of server.ships){s.hp=s.cfg.hp;s.energy=s.cfg.bat}
+        // The autocannon only fires at a ship in range.
+        if(attack==='w6')Object.assign(server.ships[1],{x:server.ships[0].x+300,y:server.ships[0].y,vx:0,vy:0})
       }
       see(tick)
     }
@@ -86,6 +91,12 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
     page.now=t-ms;page.frame(ms)
     const {state,game,online}=page.see()
     if(state!=='fight'||t<starts+1500)continue
+    const enemy=game.shots.filter(p=>p.owner===1)
+    const fresh=enemy.filter(p=>p.age<youngest-.02)
+    if(last&&fresh.length)first.push(Math.max(...fresh.map(p=>frame(game.ships[1],p).d)))
+    if(last)for(const p of enemy)if(!fresh.includes(p)&&last.length)leap=Math.max(leap,Math.min(...last.map(o=>frame(o,p).d)))
+    youngest=enemy.length?Math.min(...enemy.map(p=>p.age)):Infinity
+    last=enemy.map(({x,y})=>({x,y}))
     const angle=game.ships[0].angle,moved=lastAngle===null?0:diff(angle-lastAngle,TAU);lastAngle=angle
     if(process.env.TRACE===name)console.log(Math.round(t),want.turn,want.fire,moved.toFixed(4),'step',online.step,'news',online.sight.step,'at',online.at,'beam',game.lines.filter(l=>l.owner===0).length)
     // Give each change of keys 100 ms: a beam fades that long.
@@ -95,6 +106,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
     if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
   }
   const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
+  if(attack)return {name,shots:first.length,nearest:Math.round(Math.min(...first)),farthest:Math.round(Math.max(...first)),leap:Math.round(leap)}
   return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused}
 }
 
@@ -108,7 +120,12 @@ for(const c of [
   {name:'trickle',down:trickle,up:steady},{name:'outage',down:outage},{name:'hitches',down:steady,hitch:t=>t>6000&&t%2000<17?250:0}
 ])results.push(await play({seconds:30,...c}))
 console.table(results)
+const shots=[]
+for(const weapon of ['w6','w14','w1','w2','w11'])for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])shots.push(await play({name:weapon+' '+name,seconds:20,down,attack:weapon}))
+console.table(shots)
 if(!process.env.MEASURE){
+  // A muzzle is up to 35 from the middle of its ship. Late news of a shot from close by leaves little time to show it.
+  for(const r of shots){assert.ok(r.shots>5,r.name+': the enemy fires');const near=r.name==='w6 far away';assert.ok(r.farthest<(near?120:70),r.name+': enemy shots start at the enemy ship');assert.ok(r.leap<(near?100:40),r.name+': enemy shots fly without jumps')}
   for(const r of results){
     assert.equal(r.refused,0,r.name+': no keys refused')
     assert.ok(r.pressed>5&&r.logged>100,r.name+': keys and news are in the log')
