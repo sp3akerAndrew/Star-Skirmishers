@@ -177,7 +177,12 @@ impl Atlas {
                     let full = |v: u8| (u32::from(v) * 255 / u32::from(a)) as u8;
                     [full(r), full(g), full(b), a]
                 };
-                parts.push((id + i, sheet.part(part).map(clear)));
+                // The logos only appear on dark panels, where all that is darker than the panel must not show.
+                let lighter = |[r, g, b, _]: [u8; 4]| {
+                    let over = r.saturating_sub(12).max(g.saturating_sub(25)).max(b.saturating_sub(40));
+                    [r, g, b, over.saturating_mul(6)]
+                };
+                parts.push((id + i, if id == LOGO { sheet.part(part).map(lighter) } else { sheet.part(part).map(clear) }));
             }
         }
         parts.push((BLANK, Sheet { w: 4, h: 4, data: vec![255; 64] }));

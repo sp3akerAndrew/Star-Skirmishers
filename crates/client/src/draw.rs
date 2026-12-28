@@ -871,7 +871,9 @@ pub fn cut(s: &str, n: usize) -> &str {
 /// A number with at most this many decimals, and no zeros at its end.
 pub fn number(v: f64, decimals: i32) -> String {
     let k = 10f64.powi(decimals);
-    let v = (v * k + 0.5).floor() / k;
+    // Exact halves go up. Most numbers that look like one, such as 2.6125, are really a little more or less.
+    let half = (v * k).fract() == 0.5 && (v * 2f64.powi(decimals + 1)).fract() == 0.0;
+    let v = if half { (v * k).ceil() / k } else { format!("{v:.*}", decimals as usize).parse().unwrap_or(v) };
     if v == 0.0 { "0".into() } else { v.to_string() }
 }
 pub fn new_dots() -> Vec<[f64; 3]> {
