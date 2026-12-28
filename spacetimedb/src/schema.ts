@@ -109,7 +109,13 @@ export const fightTimer = table({ name: 'fight_timer' }, {
   matchId: t.u64().unique(),
 });
 
-const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer });
+// One row at most, with id 0. The levels are in debug.ts.
+export const debugSetting = table({ name: 'debug_setting' }, {
+  id: t.u8().primaryKey(),
+  level: t.u8(),
+});
+
+const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer, debugSetting });
 export default spacetimedb;
 
 type S = InferSchema<typeof spacetimedb>;

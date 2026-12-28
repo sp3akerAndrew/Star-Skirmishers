@@ -2,6 +2,7 @@ import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp } from 'spacetimedb';
 import { duel, hidden, restore } from '../../src/combat.mjs';
 import { maxLead } from '../../src/protocol.mjs';
+import { ensure, EVENTS, KEYS, note, report } from './debug';
 import { fight, seatsOf, type Ctx, type Seat } from './schema';
 import type { Fleet } from './shipyard';
 import { snapshotFor, type SeenEvent } from './sight';
@@ -11,7 +12,7 @@ export type Outcome = -1 | 0 | 1;
 
 // The shared simulation is plain JavaScript, so the parts used here are declared.
 export type Pilot = {
-  id: number; team: number; slot: number; cfg: { hp: number }; build: { name: string; kills: number; levels: Record<string, number>; w: string[] };
+  id: number; team: number; slot: number; cfg: { hp: number; bat: number }; build: { name: string; kills: number; levels: Record<string, number>; w: string[] };
   gear: { id: string; r: number }[]; cool: Record<string, number>; armor: number[]; lit: number[]; shown?: Set<string>;
   thrust: boolean; approach: boolean; locked: boolean; exited?: boolean; barrierOn?: boolean;
 } & Record<'x' | 'y' | 'vx' | 'vy' | 'angle' | 'hp' | 'energy' | 'steerDir' | 'steerTime' | 'assist' | 'gain' | 'wake' | 'hold' | 'rest'
@@ -57,6 +58,19 @@ export const forgetFights = () => live.clear();
 
 type Held = { keys: number; missed: number };
 type Queue = Map<number, number>[];
+
+/** Rules every fight must keep, whatever the players do. */
+function inspect(ctx: Ctx, f: Fight, game: Game) {
+  const where = () => `step ${f.step}`;
+  game.ships.forEach((s, side) => {
+    const values = [s.x, s.y, s.vx, s.vy, s.angle, s.hp, s.energy];
+    ensure(ctx, f.matchId, values.every(Number.isFinite), 'ship values are numbers', () => `${where()} side ${side} ${values}`);
+    ensure(ctx, f.matchId, s.hp <= s.cfg.hp + 0.01, 'HP stays below its limit', () => `${where()} side ${side} ${s.hp} of ${s.cfg.hp}`);
+    ensure(ctx, f.matchId, s.energy >= -0.01 && s.energy <= s.cfg.bat + 0.01, 'battery stays within its limits', () => `${where()} side ${side} ${s.energy} of ${s.cfg.bat}`);
+  });
+  ensure(ctx, f.matchId, game.shots.every(p => Number.isFinite(p.x + p.y + p.vx + p.vy)), 'shot values are numbers', where);
+  ensure(ctx, f.matchId, game.shots.length < 1000, 'shots stay countable', () => `${where()} ${game.shots.length} shots`);
+}
 
 function queuedKeys(ctx: Ctx, matchId: bigint) {
   const rows = [...ctx.db.pilotInput.matchId.filter(matchId)].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -188,9 +202,17 @@ export function tickFight(ctx: Ctx, matchId: bigint): Outcome | undefined {
 
   const next: Fight = { ...f, step, clockAt, clockStep, ...heldOut(held) };
   ctx.db.fight.matchId.update(next);
+  inspect(ctx, next, game);
+  held.forEach(({ keys, missed }, side) => {
+    const before = side ? f.keys1 : f.keys0, late = side ? f.missed1 : f.missed0;
+    // Keys that arrive a little late are normal. After this many steps the ship lets go of them.
+    if (late <= HOLD_STEPS && missed > HOLD_STEPS) report(ctx, matchId, `KEYS MISSING side ${side}`, `none for ${missed} steps at step ${step}`);
+    if (keys !== before) note(ctx, KEYS, () => `KEYS match ${matchId} side ${side} step ${step}: ${before} to ${keys}`);
+  });
   const waiting = game.need.length > 0;
   if (waiting) ctx.db.fightTimer.matchId.delete(matchId);
   const losses = game.losses.slice([...ctx.db.destroyed.matchId.filter(matchId)].length);
+  for (const l of losses) note(ctx, EVENTS, () => `SHIP DESTROYED match ${matchId} side ${l.team} step ${step}`);
   for (const l of losses) ctx.db.destroyed.insert({ id: 0n, matchId, side: l.team, at: l.at });
   if (waiting || losses.length || Math.floor(step / CHECKPOINT_STEPS) > Math.floor(f.step / CHECKPOINT_STEPS)) {
     checkpoint(ctx, next, game);

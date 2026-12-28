@@ -3,6 +3,7 @@ import { ConnectionId, Timestamp } from 'spacetimedb';
 import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils';
 import spacetimedb, * as server from '../src/index';
 import { forgetFights, KEY_COUNT, type Game } from '../src/combat';
+import { forgetReports } from '../src/debug';
 import type { Fleet, FleetEdit } from '../src/shipyard';
 import { version } from '../../src/version.mjs';
 import { duel, restore } from '../../src/combat.mjs';
@@ -66,6 +67,7 @@ const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, 
 beforeEach(() => {
   test = createModuleTestHarness(spacetimedb, server) as any;
   forgetFights();
+  forgetReports();
 });
 
 it('plays whole fights exactly like the local game, even when module memory is lost', () => {
@@ -312,4 +314,53 @@ it('sends enough for the game to predict a flight, shots included, exactly as th
   expect(mine.length).toBeGreaterThan(2);
   expect(game.shots).toHaveLength(mine.length);
   mine.forEach((p: any, i: number) => { expect(game.shots[i].x).toBeCloseTo(p.x, 1); expect(game.shots[i].y).toBeCloseTo(p.y, 1); });
+});
+
+const setLevel = (level: number) => test.withReducerTx(TestAuth.internal(), (ctx: any) => {
+  ctx.db.debugSetting.id.delete(0);
+  ctx.db.debugSetting.insert({ id: 0, level });
+});
+const logs = () => {
+  const lines: string[] = [];
+  for (const kind of ['info', 'warn', 'error'] as const) vi.spyOn(console, kind).mockImplementation(text => { lines.push(String(text)); });
+  return lines;
+};
+
+it('logs only problems until the owner raises the level', () => {
+  const lines = logs();
+  begin();
+  steps(8);
+  send(ann, 8, Array(20).fill(THRUST));
+  steps(20);
+  expect(lines).toEqual([]);
+  setLevel(1);
+  call(bob, server.leaveMatch);
+  expect(lines.some(l => l.startsWith('PLAYER GONE') && l.includes('side 1: left'))).toBe(true);
+  expect(lines.some(l => l.startsWith('PHASE') && l.includes('fight to over'))).toBe(true);
+  vi.restoreAllMocks();
+});
+
+it('logs every change of keys at the highest level, and keys that stay away at any level', () => {
+  const lines = logs();
+  begin();
+  setLevel(2);
+  send(ann, 0, Array(8).fill(THRUST));
+  steps(8);
+  expect(lines).toContain(`KEYS match ${fight().matchId} side 0 step 4: 0 to ${THRUST}`);
+  setLevel(0);
+  lines.length = 0;
+  steps(80);
+  expect(lines.filter(l => l.startsWith('KEYS MISSING side 0'))).toHaveLength(1);
+  vi.restoreAllMocks();
+});
+
+it('logs a failed check once and lets the fight go on', () => {
+  begin();
+  steps(8);
+  rig(save => { save.teams[0][0].energy = -1e6; });
+  const lines = logs(), before = fight().step;
+  steps(20);
+  expect(lines.filter(l => l.startsWith('CHECK FAILED battery'))).toHaveLength(1);
+  expect(fight().step).toBe(before + 20);
+  vi.restoreAllMocks();
 });

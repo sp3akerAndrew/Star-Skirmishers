@@ -1,4 +1,5 @@
 const pendingKeys=new Set()
+debugLevel=debugNames[getLocal('debug',0)]?+getLocal('debug',0):0
 const particles =[],keys=new Set (),main=document.querySelector('main')
 let audio
 
@@ -316,7 +317,7 @@ function pauseView(){
   button('CONTROLS',424,302,432,62,controls,paper,3)
   button('SOUND '+(soundOn?'ON':'OFF'),424,391,432,62,mute,paper,3)
   button('QUIT MATCH',424,480,432,62,()=>go('quit'),paper,3)
-  if(mode==='online')button('SAVE KEY LOG',424,556,432,40,saveJournal,paper,2)
+  if(mode==='online'){button('SAVE KEY LOG',424,556,208,40,saveJournal,paper,2);button('DEBUG '+debugNames[debugLevel],648,556,208,40,nextDebug,paper,2)}
   label('ESC  RESUME     TAB  CONTROLS     M  SOUND',640,608,dim,2)
 }
 
