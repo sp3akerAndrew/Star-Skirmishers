@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/shared", "crates/parity", "crates/module"]
+members = ["crates/shared", "crates/parity", "crates/module", "crates/client", "crates/serve"]
 
 [workspace.package]
 version = "1.11.0"
@@ -15,3 +15,10 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 [profile.release]
 lto = true
 codegen-units = 1
+
+# Optimizing all of Bevy as one piece takes more memory than this computer has.
+[profile.web]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = true

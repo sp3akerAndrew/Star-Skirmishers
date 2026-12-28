@@ -1,0 +1,166 @@
+//! What differs between a browser and a desktop program: storage, settings, files and clocks.
+#[cfg(target_arch = "wasm32")]
+pub use web::*;
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::cell::{Cell, RefCell};
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::JsCast;
+
+    fn window() -> web_sys::Window {
+        web_sys::window().expect("the game runs in a page")
+    }
+    /// Seconds since the page was opened.
+    pub fn now() -> f64 {
+        window().performance().map_or(0.0, |p| p.now() / 1000.0)
+    }
+    pub fn seed() -> u64 {
+        js_sys::Math::random().to_bits() ^ js_sys::Date::now().to_bits()
+    }
+    pub fn date() -> String {
+        js_sys::Date::new_0().to_iso_string().into()
+    }
+    pub fn load(key: &str) -> Option<String> {
+        window().local_storage().ok()??.get_item(key).ok()?
+    }
+    pub fn store(key: &str, value: &str) -> bool {
+        window().local_storage().ok().flatten().is_some_and(|s| s.set_item(key, value).is_ok())
+    }
+    /// Kept for this tab only, also when it reloads.
+    pub fn load_tab(key: &str) -> Option<String> {
+        window().session_storage().ok()??.get_item(key).ok()?
+    }
+    pub fn store_tab(key: &str, value: &str) {
+        if let Ok(Some(s)) = window().session_storage() {
+            let _ = s.set_item(key, value);
+        }
+    }
+    /// A setting from the address of the page, such as `?server=...`.
+    pub fn option(name: &str) -> Option<String> {
+        web_sys::UrlSearchParams::new_with_str(&window().location().search().ok()?).ok()?.get(name)
+    }
+    pub fn save_file(name: &str, text: &str) {
+        let save = || -> Result<(), JsValue> {
+            let blob = web_sys::Blob::new_with_str_sequence(&js_sys::Array::of1(&text.into()))?;
+            let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+            let link: web_sys::HtmlAnchorElement = window().document().ok_or("no page")?.create_element("a")?.unchecked_into();
+            link.set_href(&url);
+            link.set_download(name);
+            link.click();
+            web_sys::Url::revoke_object_url(&url)
+        };
+        let _ = save();
+    }
+    /// Shows or hides the buttons for touch screens, which are part of the page.
+    pub fn show_touch(on: bool) {
+        if let Some(e) = window().document().and_then(|d| d.document_element()) {
+            let _ = e.class_list().toggle_with_force("live", on);
+        }
+    }
+
+    thread_local! {
+        static TOUCHED: RefCell<Vec<(u8, bool)>> = const { RefCell::new(Vec::new()) };
+        static INSPECT: RefCell<String> = const { RefCell::new(String::new()) };
+        static WATCHED: Cell<bool> = const { Cell::new(false) };
+    }
+    /// The page calls this for its touch buttons.
+    #[wasm_bindgen]
+    pub fn touch_key(key: u8, down: bool) {
+        TOUCHED.with_borrow_mut(|all| all.push((key, down)));
+    }
+    pub fn touched() -> Vec<(u8, bool)> {
+        TOUCHED.take()
+    }
+    /// Tells tests what is going on, once one has asked.
+    pub fn publish_state(text: impl FnOnce() -> String) {
+        if WATCHED.get() {
+            INSPECT.replace(text());
+        }
+    }
+    #[wasm_bindgen]
+    pub fn game_state() -> String {
+        WATCHED.set(true);
+        INSPECT.with_borrow(Clone::clone)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::*;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    pub fn now() -> f64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    }
+    fn since_1970() -> std::time::Duration {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+    }
+    pub fn seed() -> u64 {
+        since_1970().as_nanos() as u64
+    }
+    pub fn date() -> String {
+        format!("{} seconds since 1970", since_1970().as_secs())
+    }
+    fn file() -> Option<PathBuf> {
+        // Tests must not touch the settings of the player.
+        if cfg!(test) {
+            return None;
+        }
+        let home = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
+        Some(PathBuf::from(home).join("star-skirmishers.json"))
+    }
+    fn kept() -> &'static Mutex<BTreeMap<String, String>> {
+        static KEPT: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+        KEPT.get_or_init(|| {
+            let text = file().and_then(|f| std::fs::read_to_string(f).ok());
+            Mutex::new(text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+        })
+    }
+    pub fn load(key: &str) -> Option<String> {
+        kept().lock().ok()?.get(key).cloned()
+    }
+    pub fn store(key: &str, value: &str) -> bool {
+        let Ok(mut kept) = kept().lock() else { return false };
+        kept.insert(key.into(), value.into());
+        match (file(), serde_json::to_string(&*kept)) {
+            (Some(f), Ok(text)) => std::fs::write(f, text).is_ok(),
+            _ => cfg!(test),
+        }
+    }
+    /// Every program is a player of its own, so that two of them can play each other.
+    pub fn load_tab(_key: &str) -> Option<String> {
+        None
+    }
+    pub fn store_tab(_key: &str, _value: &str) {}
+    /// A setting from the command line, such as `--server=...`.
+    pub fn option(name: &str) -> Option<String> {
+        std::env::args().find_map(|a| a.strip_prefix("--")?.strip_prefix(name)?.strip_prefix('=').map(str::to_string))
+    }
+    pub fn save_file(name: &str, text: &str) {
+        let _ = std::fs::write(name, text);
+    }
+    pub fn show_touch(_on: bool) {}
+    pub fn touched() -> Vec<(u8, bool)> {
+        Vec::new()
+    }
+    pub fn publish_state(_text: impl FnOnce() -> String) {}
+}
+
+/// A random number from 0 to 1, for things that do not matter to the rules.
+pub fn random() -> f64 {
+    use std::cell::Cell;
+    thread_local!(static STATE: Cell<u64> = Cell::new(seed() | 1));
+    STATE.with(|s| {
+        let mut x = s.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        s.set(x);
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    })
+}

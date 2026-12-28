@@ -1,0 +1,117 @@
+//! Star Skirmishers in Bevy. Bevy provides the window, the input and the graphics card. The game draws every picture anew,
+//! like the original did on its canvas.
+mod app;
+mod bay;
+mod canvas;
+mod draw;
+mod effects;
+mod modes;
+#[allow(warnings)]
+mod module_bindings;
+mod net;
+mod online;
+mod platform;
+mod sound;
+mod training;
+
+use app::Ui;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseButtonInput;
+use bevy::input::ButtonState;
+use bevy::prelude::*;
+use bevy::window::{CursorIcon, PresentMode, PrimaryWindow, SystemCursorIcon, WindowFocused, WindowResolution};
+use bevy::winit::WinitSettings;
+
+fn main() {
+    let window = Window {
+        title: "Star Skirmishers".into(),
+        resolution: WindowResolution::new(1280, 720),
+        present_mode: PresentMode::AutoVsync,
+        canvas: Some("#game".into()),
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: true,
+        ..default()
+    };
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+        .insert_resource(ClearColor(Color::srgb_u8(1, 2, 8)))
+        // An online fight goes on while another window is in front.
+        .insert_resource(WinitSettings::continuous())
+        .insert_non_send(Ui::new())
+        .add_systems(Startup, start)
+        .add_systems(Update, (input, picture).chain())
+        .run();
+}
+
+fn start(
+    ui: NonSend<Ui>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    canvas::set_up(&ui.c, &mut commands, &mut meshes, &mut materials, &mut images);
+}
+
+/// The name of a key as browsers write it, which is also how the bindings are saved.
+fn code(key: KeyCode) -> String {
+    format!("{key:?}")
+}
+
+fn input(
+    mut ui: NonSendMut<Ui>,
+    mut keys: MessageReader<KeyboardInput>,
+    mut buttons: MessageReader<MouseButtonInput>,
+    mut touches: MessageReader<TouchInput>,
+    mut focus: MessageReader<WindowFocused>,
+    window: Single<&Window, With<PrimaryWindow>>,
+) {
+    let size = Vec2::new(window.width(), window.height());
+    let zoom = f64::from(ui.prefs.scale) / 100.0;
+    if let Some(p) = window.cursor_position() {
+        ui.mouse = canvas::from_window(p, size, zoom);
+    }
+    for key in keys.read() {
+        let name = code(key.key_code);
+        match key.state {
+            ButtonState::Pressed => ui.key_down(&name, key.repeat),
+            ButtonState::Released => ui.key_up(&name),
+        }
+    }
+    for b in buttons.read() {
+        if b.button == MouseButton::Left && b.state == ButtonState::Pressed {
+            ui.click();
+        }
+    }
+    for t in touches.read() {
+        if t.phase == bevy::input::touch::TouchPhase::Started {
+            ui.mouse = canvas::from_window(t.position, size, zoom);
+            ui.click();
+        }
+    }
+    if focus.read().any(|f| !f.focused) {
+        ui.lost_focus();
+    }
+}
+
+fn picture(
+    mut ui: NonSendMut<Ui>,
+    time: Res<Time<Real>>,
+    screen: Res<canvas::Screen>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut view: Single<&mut Projection, With<Camera2d>>,
+    window: Single<Entity, With<PrimaryWindow>>,
+    mut commands: Commands,
+    mut shown: Local<(i32, bool)>,
+) {
+    ui.frame(time.delta_secs_f64().min(0.1));
+    canvas::show(&ui.c, &screen, &mut meshes);
+    let now = (ui.prefs.scale as i32, ui.over_target());
+    if now.0 != shown.0 {
+        **view = ui.view();
+    }
+    if now.1 != shown.1 {
+        commands.entity(*window).insert(CursorIcon::from(if now.1 { SystemCursorIcon::Pointer } else { SystemCursorIcon::Default }));
+    }
+    *shown = now;
+}
