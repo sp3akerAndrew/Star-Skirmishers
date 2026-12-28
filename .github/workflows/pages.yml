@@ -1,7 +1,7 @@
 name: Web page
 
 # Publishes the game to https://sp3akerandrew.github.io/Star-Skirmishers/ after every change to multiplayer.
-# It plays on the main server, so publish the module there first when the protocol number changes.
+# It plays on the main server and stops if the module there has other rules. Publish the module first, then run this again.
 on:
   push:
     branches: [multiplayer]
@@ -33,11 +33,17 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: npm ci --prefix spacetimedb
       - run: node build.mjs
       - run: |
           node tests/rules.mjs
           node tests/restore.mjs
           node tests/online.mjs
+      - run: npm run check
+        working-directory: spacetimedb
+      - run: npm test
+        working-directory: spacetimedb
+      - run: node check-server.mjs
       - run: |
           mkdir site
           cp Star_Skirmishers_1.11.html site/index.html

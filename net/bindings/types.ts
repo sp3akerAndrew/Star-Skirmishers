@@ -310,6 +310,11 @@ export const Reserve = __t.object("Reserve", {
 });
 export type Reserve = __Infer<typeof Reserve>;
 
+export const RulesInfo = __t.object("RulesInfo", {
+  version: __t.u32(),
+});
+export type RulesInfo = __Infer<typeof RulesInfo>;
+
 export const Seat = __t.object("Seat", {
   player: __t.identity(),
   matchId: __t.u64(),
@@ -335,6 +340,9 @@ export const SellHull = __t.object("SellHull", {
   slot: __t.u8(),
 });
 export type SellHull = __Infer<typeof SellHull>;
+
+export const ServerInfo = __t.object("ServerInfo", {});
+export type ServerInfo = __Infer<typeof ServerInfo>;
 
 export const Shot = __t.object("Shot", {
   id: __t.string(),

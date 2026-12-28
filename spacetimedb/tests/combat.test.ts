@@ -1,10 +1,10 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { ConnectionId, Timestamp } from 'spacetimedb';
 import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils';
 import spacetimedb, * as server from '../src/index';
 import { forgetFights, KEY_COUNT, type Game } from '../src/combat';
 import type { Fleet, FleetEdit } from '../src/shipyard';
-import { protocol } from '../../src/protocol.mjs';
+import { version } from '../../src/version.mjs';
 import { duel, restore } from '../../src/combat.mjs';
 import { autopilot } from '../../src/cpu.mjs';
 
@@ -54,8 +54,8 @@ const ship = (slot: number, hull: number, ...items: string[]): FleetEdit[] =>
   [{ tag: 'buyHull', value: { slot, hull } }, ...items.map((item): FleetEdit => ({ tag: 'addLevel', value: { slot, item } }))];
 const begin = (a = [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')], b = a) => {
   for (const p of pilots) call(p, server.onConnect);
-  call(ann, server.createRoom, { version: protocol, name: 'ann' });
-  call(bob, server.joinRoom, { version: protocol, name: 'bob', code: view(ann, server.myMatch).code });
+  call(ann, server.createRoom, { version, name: 'ann' });
+  call(bob, server.joinRoom, { version, name: 'bob', code: view(ann, server.myMatch).code });
   call(ann, server.pickFaction, { faction: 0 });
   call(bob, server.pickFaction, { faction: 1 });
   call(ann, server.submitFleet, { edits: a, lead: 0 });
@@ -249,6 +249,32 @@ it('ends the fight and clears it when a player leaves or stays away', () => {
   expect(view(ann, server.myMatch)).toMatchObject({ phase: { tag: 'over' }, winner: 0, ending: { tag: 'disconnected' } });
   for (const table of fightTables()) expect(table.count()).toBe(0n);
   tick();
+});
+
+it('logs a stalled fight and slows down instead of racing to catch up', () => {
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  begin();
+  steps(40);
+  expect(log).not.toHaveBeenCalled();
+  wait(3_000_000n); tick();
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls[0]![0]).toMatch(/^FIGHT STALLED match 1: 3000 ms behind at step 40$/);
+  expect(fight().step).toBe(100);
+  steps(8);
+  expect(log).toHaveBeenCalledTimes(1);
+  log.mockRestore();
+});
+
+it('saves a full copy of the fight once per second, and drops the keys it covers', () => {
+  begin();
+  const seen = new Set<number>();
+  for (let i = 0; i < 120; i++) {
+    hold(ann, THRUST, 4); steps(4);
+    seen.add(only(test.db.simState).step);
+    expect(fight().step - only(test.db.simState).step).toBeLessThan(120);
+    expect(test.db.pilotInput.count()).toBeLessThan(31n);
+  }
+  expect([...seen]).toEqual([0, 120, 240, 360, 480]);
 });
 
 it('saves the fight in the same call that reports a destroyed ship', () => {

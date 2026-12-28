@@ -52,6 +52,7 @@ import MyLossesRow from "./my_losses_table";
 import MyMatchRow from "./my_match_table";
 import MySeatsRow from "./my_seats_table";
 import MySnapshotRow from "./my_snapshot_table";
+import ServerInfoRow from "./server_info_table";
 
 /** Type-only namespace exports for generated type groups. */
 
@@ -92,6 +93,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MySnapshotRow),
+  serverInfo: __table({
+    name: 'server_info',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, ServerInfoRow),
 });
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */

@@ -70,4 +70,10 @@ npm ci
 SS_SERVER=ws://127.0.0.1:3000 npm run build
 ```
 
-In PowerShell, run `$env:SS_SERVER='ws://127.0.0.1:3000'` first and then `npm run build`. `SS_DATABASE` sets another database name. A build without `SS_SERVER` uses the main server, so publish the module there with `--server maincloud` before you share a game built with a new `protocol` number. After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
+In PowerShell, run `$env:SS_SERVER='ws://127.0.0.1:3000'` first and then `npm run build`. `SS_DATABASE` sets another database name. A build without `SS_SERVER` uses the main server.
+
+The browser and the server must have the same rules. `node build.mjs` writes a version of the shared files (`catalog`, `fleet`, `combat` and `protocol`) to `src/version.mjs`, and the server refuses players whose version is another one. So after a change to these files, build, commit `src/version.mjs`, publish the module with `--server maincloud` while nobody is playing, and then merge. `node check-server.mjs` tells whether the main server has the same version. The web page is not published until it does.
+
+If a fight falls more than half a second behind, the server writes `FIGHT STALLED` to its log. `spacetime logs star-skirmishers --server maincloud` shows it.
+
+After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.

@@ -1,7 +1,8 @@
 import {db,hulls,factions} from './catalog.mjs'
 import {clone,purchase,sell,changeLevel} from './fleet.mjs'
 import {duel,pilot,wrap,diff,dist,clamp,hidden,TAU,W,H,dt} from './combat.mjs'
-import {protocol,maxLead} from './protocol.mjs'
+import {maxLead} from './protocol.mjs'
+import {version} from './version.mjs'
 // Online duels. The server owns the match. This file shows it with the screens of the local game,
 // where side 0 is always you. The server may have seated you on the other side.
 const online={link:null,status:'',error:'',busy:false,key:'',seat:0,names:['',''],code:'',forfeitAt:0,sight:null,since:0,batch:[],delay:0,margin:8}
@@ -82,7 +83,7 @@ function onlineSync(rows){
   const m=link.match(),seats=link.seats()
   if(!m||!seats.length){
     // The server removed this player, most likely after 30 seconds without a connection.
-    if(online.key){online.key='';online.sight=null;online.error='YOU WERE AWAY FOR TOO LONG AND FORFEITED.';go('online')}
+    if(online.key){online.key='';online.sight=null;online.error='YOU WERE AWAY FOR TOO LONG. THE MATCH IS OVER.';go('online')}
     return
   }
   online.seat=seats.find(s=>s.me).side
@@ -125,7 +126,7 @@ function onlineSync(rows){
     game??={};game.winner=record.at(-1)
     return go(me.ready?'waiting':'results')
   }
-  if(m.phase==='over'){online.result={winner:mirror(m.winner),ending:m.ending};return go('over')}
+  if(m.phase==='over'){online.result={winner:m.winner===undefined?-1:mirror(m.winner),ending:m.ending};return go('over')}
   if(part==='choose'){dock=0;deploying=true;selectShip(online.sight.reserves[0].slot);return go('deploy')}
   if(part==='wait')return go('waiting')
   timer=online.sight.countdown
@@ -368,7 +369,7 @@ function onlineMenu(){
     label('LOCAL PLAY AND THE TUTORIAL WORK WITHOUT IT.',640,312,dim,2)
     button('TRY AGAIN',310,372,660,61,onlineConnect,ice,3)
   }else{
-    button('CREATE ROOM',310,212,660,72,ready?()=>onlineCall('createRoom',{version:protocol,name}):null,ice,4)
+    button('CREATE ROOM',310,212,660,72,ready?()=>onlineCall('createRoom',{version,name}):null,ice,4)
     button('JOIN ROOM',310,304,660,72,ready?()=>{entry='';online.error='';go('code')}:null,paper,4)
     button('PILOT NAME   '+(name||'NOT SET'),310,396,660,54,()=>{entry=name;go('pilot')},paper,3)
     if(!ready)label('CONNECTING'+'.'.repeat(1+clock*2%3),640,488,dim,2)
@@ -396,7 +397,7 @@ function codeEntry(){
   button('BACK',490,603,300,44,()=>go('online'))
 }
 function typeCode(c){if(!c)entry=entry.slice(0,-1);else if(entry.length<5&&codeLetters.includes(c))entry+=c}
-function joinCode(){onlineCall('joinRoom',{version:protocol,name:getLocal('pilot',''),code:entry})}
+function joinCode(){onlineCall('joinRoom',{version,name:getLocal('pilot',''),code:entry})}
 function lobbyView(){
   shadeTitle('ROOM READY','GIVE THIS CODE TO THE OTHER PLAYER.')
   label(online.code,640,262,ice,16)
@@ -415,7 +416,8 @@ function waitingView(){
 }
 function overView(){
   const {winner,ending}=online.result||{},won=winner===0
-  shadeTitle(won?'YOU WIN THE MATCH':'YOU LOSE THE MATCH',({left:'THE OTHER PLAYER LEFT.',disconnected:'THE OTHER PLAYER LOST THEIR CONNECTION.',finished:'THE OTHER PLAYER LEFT AFTER THE DECIDING SKIRMISH.'})[ending]||'')
+  if(winner<0)shadeTitle('NO RESULT','BOTH PLAYERS LOST THEIR CONNECTION.')
+  else shadeTitle(won?'YOU WIN THE MATCH':'YOU LOSE THE MATCH',({left:'THE OTHER PLAYER LEFT.',disconnected:'THE OTHER PLAYER LOST THEIR CONNECTION.',finished:'THE OTHER PLAYER LEFT AFTER THE DECIDING SKIRMISH.'})[ending]||'')
   logo(faction[0],640-(faction[0]?158:207),250)
   label(online.names[0],640,370,ice,3)
   button('MAIN MENU',424,480,432,65,()=>go('home'),ice,3)
