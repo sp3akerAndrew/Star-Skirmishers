@@ -1,6 +1,6 @@
 import {db,hulls,factions} from './catalog.mjs'
 import {clone,purchase,sell,changeLevel} from './fleet.mjs'
-import {duel,pilot,wrap,diff,dist,clamp,hidden,TAU,W,H,dt} from './combat.mjs'
+import {duel,pilot,wrap,diff,dist,clamp,frame,hidden,TAU,W,H,dt} from './combat.mjs'
 import {maxLead} from './protocol.mjs'
 import {version} from './version.mjs'
 // Online duels. The server owns the match. This file shows it with the screens of the local game,
@@ -220,7 +220,7 @@ function onlineSight(row,mine){
     game={online:true,opts:{},seen:[new Set(),new Set()],events:[],done:false,winner:-1,ships:[]}
     const foe={ships:[{id:0,fac:faction[1],name:'',kills:0,levels:{},w:[],a:[]}]}
     online.sim=duel([mine.base,foe],[row.me.slot,0],1)
-    Object.assign(online,{sight:null,played:null,lead:null,step:null,at:row.step,heard:row.step,keys:new Map(),mask:0,batch:[],shown:[],slip:[],foeKeys:[],news:[]})
+    Object.assign(online,{sight:null,played:null,lead:null,step:null,at:row.step,heard:row.step,keys:new Map(),mask:0,batch:[],shown:[],slip:[],foeKeys:[],news:[],paths:new Map()})
     online.blown=new Set(row.losses.map(lossKey))
   }
   const old=online.sight,replaced=game.ships[0]?.slot!==row.me.slot
@@ -310,6 +310,39 @@ function simulate(to){
   }
 }
 
+/**
+ * Enemy shots become known a little after they were fired, and by then the simulation has them well on their way. This
+ * draws such a shot from the muzzle, a little faster than it really is, until it has caught up. Only the picture
+ * changes: the server decides what is hit, and a shot has caught up before it can reach you.
+ */
+const catchUp=.25
+function enemyShots(){
+  const [me,foe]=game.ships,visible=online.sight.foe.tag==='visible',count=new Map()
+  for(const [key,path] of online.paths)if(online.at-path.at>600)online.paths.delete(key)
+  return online.sim.shots.map(p=>{
+    if(!p.owner)return p
+    // The simulation makes new shots for every snapshot. The step it was fired in tells which one this is.
+    const birth=p.id+':'+(online.at-Math.round(p.age/dt)),n=count.get(birth)||0,key=birth+':'+n
+    count.set(birth,n+1)
+    let path=online.paths.get(key)
+    if(!path){
+      path={x:0,y:0,at:online.at,time:0};online.paths.set(key,path)
+      const v=dist(p.vx,p.vy),near=frame(me,p),reach=(near.d-45)/(dist(p.vx-me.vx,p.vy-me.vy)||1)
+      if(visible&&v>50&&p.age<.6){
+        // The enemy ship has moved on as well since it fired. Fragments start where their shell burst.
+        let start={x:p.x-p.vx*p.age,y:p.y-p.vy*p.age}
+        if(p.id!=='shard'){
+          start.x+=foe.vx*p.age;start.y+=foe.vy*p.age
+          if(frame(foe,start).d>60)start={x:foe.x+26*p.vx/v,y:foe.y+26*p.vy/v}
+        }
+        path.x=diff(start.x-p.x,W);path.y=diff(start.y-p.y,H);path.time=clamp(reach*.8,0,catchUp)
+      }
+    }
+    const left=path.time?1-(online.at-path.at)*dt/path.time:0
+    return left>0?{...p,x:wrap(p.x+path.x*left,W),y:wrap(p.y+path.y*left,H)}:p
+  })
+}
+
 /** Puts the simulation and the server's news together for the drawing code. */
 function onlineShow(sec){
   const row=online.sight,sim=online.sim,[me,foe]=game.ships,fade=Math.exp(-sec/.1)
@@ -333,7 +366,7 @@ function onlineShow(sec){
   })
   const recent=performance.now()-online.since<100,real=row.foe.tag==='visible'&&row.foe.value
   Object.assign(game,{
-    time:sim.time,bodies:sim.bodies,shots:sim.shots,waves:sim.waves,
+    time:sim.time,bodies:sim.bodies,shots:enemyShots(),waves:sim.waves,
     after:row.after??null,
     losses:row.losses.map(l=>({team:mirror(l.side),id:l.hull,at:l.at})),
     lines:[...sim.lines.filter(l=>!l.owner),...recent?row.lines.filter(l=>l.side!==online.seat).map(l=>({...l,
