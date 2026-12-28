@@ -37,7 +37,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
   // How far from the enemy each new shot is first drawn, and the farthest that a shot moves in one frame.
   const first=[];let youngest=0,last=null,leap=0
   const server=duel(fleets,[0,0],5),ahead=5e6,starts=2500,queue=new Map(),events=[[],[]]
-  let step=0,held=0,missed=0,ticks=0,used=[],refused=0,lastDown=0,lastUp=0,o,row=null
+  let step=0,held=0,missed=0,ticks=0,used=[],refused=0,judged=0,astray=0,turnedAt=0,lastDown=0,lastUp=0,o,row=null
   const mail=[],post=(at,run)=>{mail.push({at,run});mail.sort((a,b)=>a.at-b.at)}
   const arrive=(t,way,last)=>Math.max(last,t+way(t))
   const match={code:'AAAAA',phase:'fight',history:[],replaying:false},stamp=ms=>(ahead+ms)/1000
@@ -48,7 +48,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
       lastUp=arrive(page.now,up,lastUp)
       post(lastUp,t=>{
         const bad=a.from>step+240
-        if(bad)refused++;else a.keys.forEach((k,i)=>{if(a.from+i>=step)queue.set(a.from+i,k)})
+        if(bad)refused++;else a.keys.forEach((k,i)=>{if(a.from+i>=step)queue.set(a.from+i,k);else if(i===a.keys.length-1&&t>=starts)queue.set(step,k)})
         lastDown=arrive(t,down,lastDown);post(lastDown,()=>bad?no(Error('KEYS OUT OF RANGE')):yes())
       })
     })}
@@ -75,6 +75,8 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
       for(let n=0;n<due;n++){
         const k=queue.get(step);queue.delete(step)
         if(k!==undefined){held=k;missed=0}else if(++missed>30)held=0
+        // What the server plays while a turn key has been down, or up, for longer than the news needs.
+        if(tick>starts+2000&&tick-turnedAt>400){judged++;if((held>>2&1)-(held>>1&1)!==want.turn)astray++}
         server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>!!attack&&(i===4?step%150<20:i===2?attack!=='w6'&&step%400<200:i===0))]);step++
         for(const e of server.events)events[0].push({kind:e.kind,side:e.ship?.team??e.t,own:!!e.ship,jumping:false,place:{x:e.x,y:e.y}})
         server.events.length=0
@@ -85,7 +87,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
       see(tick)
     }
     if(t>starts+1500&&t>since+plan){
-      want={turn:Math.floor(chance()*3)-1,fire:chance()<.5};since=t;plan=250+chance()*500;late=null
+      {const turn=Math.floor(chance()*3)-1;if(turn!==want.turn)turnedAt=t;want={turn,fire:chance()<.5}};since=t;plan=250+chance()*500;late=null
       key('KeyA',want.turn<0);key('KeyD',want.turn>0);key('KeyF',want.fire)
     }
     page.now=t-ms;page.frame(ms)
@@ -107,17 +109,20 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
   }
   const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
   if(attack)return {name,shots:first.length,nearest:Math.round(Math.min(...first)),farthest:Math.round(Math.max(...first)),leap:Math.round(leap)}
-  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused}
+  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1)}
 }
 
 const steady=()=>50,rough=random(3),jitter=()=>40+rough()*40
 // Every few seconds, updates trickle in more and more slowly until they are over a second late, and then all at once.
 const trickle=t=>{const x=(t-6000)%4000;return t<6000||x>2600?50:50+Math.min(1300,x*.55)}
 const outage=t=>{const x=(t-6000)%4000;return t<6000||x>700?50:50+700-x}
+// Keys, but not news, need up to a third of a second longer for one second in every four.
+const keysLate=t=>t>6000&&t%4000<1000?380:50
 const results=[]
 for(const c of [
   {name:'steady',down:steady},{name:'jitter',down:jitter},{name:'far away',down:()=>150},
-  {name:'trickle',down:trickle,up:steady},{name:'outage',down:outage},{name:'hitches',down:steady,hitch:t=>t>6000&&t%2000<17?250:0}
+  {name:'trickle',down:trickle,up:steady},{name:'outage',down:outage},{name:'hitches',down:steady,hitch:t=>t>6000&&t%2000<17?250:0},
+  {name:'slow keys',down:steady,up:keysLate}
 ])results.push(await play({seconds:30,...c}))
 console.table(results)
 const shots=[]
@@ -132,6 +137,7 @@ if(!process.env.MEASURE){
     if(['steady','jitter','far away'].includes(r.name))assert.equal(r.failed,'',r.name+': no check fails on a good connection')
     // Keys more than a second and a half past the last news are not played, so a very late server still shows.
     assert.ok(r.turn<=r.frames*.03,r.name+': the ship turns with the keys')
+    assert.ok(r.astray<=1,r.name+': the server turns the ship with the keys, even if they are late')
     assert.ok(r.beam<=r.frames*.02,r.name+': the laser follows its key')
   }
   console.log('PASS the ship and its laser follow the keys when updates are late')

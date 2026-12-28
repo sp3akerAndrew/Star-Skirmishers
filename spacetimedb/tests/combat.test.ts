@@ -12,7 +12,7 @@ import { autopilot } from '../../src/cpu.mjs';
 const player = (name: string, connection: bigint) =>
   TestAuth.fromJwtPayload(JSON.stringify({ iss: 'test', sub: name }), new ConnectionId(connection));
 const ann = player('ann', 1n), bob = player('bob', 2n), pilots = [ann, bob];
-const JUMP = 1 << 9, THRUST = 1, WEAPON = 1 << 3, ABILITY = 1 << 7;
+const JUMP = 1 << 9, THRUST = 1, LEFT = 1 << 1, WEAPON = 1 << 3, ABILITY = 1 << 7;
 
 let test: ReturnType<typeof createModuleTestHarness<typeof spacetimedb.schemaType>>;
 const call = (p: TestAuth, reducer: any, args: object = {}) => test.withReducerTx(p, (ctx: any) => reducer(ctx, args));
@@ -149,6 +149,70 @@ it('uses keys at their step, holds late ones for 250 ms and refuses bad ones', (
   // Old keys are removed with each full save.
   steps(120);
   expect(test.db.pilotInput.count()).toBe(0n);
+});
+
+it('follows keys that always arrive too late, and lets go when they stop', () => {
+  begin();
+  steps(8);
+  let turned = 0;
+  // Every batch is for the four steps that were just played.
+  for (let n = 0; n < 60; n++) {
+    send(ann, fight().step - 4, Array(4).fill(LEFT));
+    const before = sight(ann).me.angle;
+    steps(4);
+    if (sight(ann).me.angle !== before) turned++;
+  }
+  expect(turned).toBeGreaterThanOrEqual(57);
+  // A release that is late counts as well.
+  send(ann, fight().step - 4, [LEFT, LEFT, LEFT, 0]);
+  steps(4);
+  expect(sight(ann).me.keys).toBe(0);
+  send(ann, fight().step - 4, Array(4).fill(LEFT));
+  steps(28);
+  expect(sight(ann).me.keys).toBe(LEFT);
+  steps(4);
+  expect(sight(ann).me.keys).toBe(0);
+});
+
+it('uses the last of several late batches, and only until keys on time take over', () => {
+  begin();
+  steps(80);
+  send(ann, 0, Array(4).fill(LEFT));
+  send(ann, 4, Array(4).fill(THRUST));
+  send(ann, 82, [WEAPON, WEAPON]);
+  steps(1);
+  expect(sight(ann).me.keys).toBe(THRUST);
+  steps(3);
+  expect(sight(ann).me.keys).toBe(WEAPON);
+  expect(sight(bob).me.keys).toBe(0);
+});
+
+it('plays late keys the same way again after module memory is lost', () => {
+  const run = (forget: boolean) => {
+    test = createModuleTestHarness(spacetimedb, server) as any;
+    forgetFights();
+    begin();
+    for (let n = 0; n < 50; n++) {
+      if (fight().step >= 4) send(ann, fight().step - 4, Array(4).fill(n % 9 < 5 ? LEFT | THRUST : THRUST));
+      steps(4);
+      if (forget) forgetFights();
+    }
+    const { x, y, angle, keys } = sight(ann).me;
+    return { x, y, angle, keys };
+  };
+  expect(run(true)).toEqual(run(false));
+});
+
+it('ignores keys from before a countdown', () => {
+  begin([...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')]);
+  steps(8);
+  rig(save => { save.teams[0][0].jump = 0.01; });
+  steps(4);
+  call(ann, server.chooseReplacement, { slot: 1 });
+  send(ann, fight().step - 4, Array(4).fill(THRUST));
+  expect(test.db.pilotInput.count()).toBe(0n);
+  steps(4);
+  expect(sight(ann).me.keys).toBe(0);
 });
 
 it('stops for replacements until every player who needs one has chosen', () => {
