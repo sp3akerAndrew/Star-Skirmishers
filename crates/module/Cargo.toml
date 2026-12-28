@@ -1,0 +1,19 @@
+# The game server: a SpacetimeDB module.
+[package]
+name = "module"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+shared.workspace = true
+spacetimedb = "=2.19.0"
+log = "0.4"
+
+[dev-dependencies]
+spacetimedb = { version = "=2.19.0", features = ["test-utils"] }
+# The version that the test database needs.
+icu_calendar = ">=2.1, <2.2"

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/shared", "crates/parity", "crates/module"]
+
+[workspace.package]
+version = "1.11.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+shared = { path = "crates/shared" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
