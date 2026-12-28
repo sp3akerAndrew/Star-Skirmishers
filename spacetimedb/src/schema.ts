@@ -14,7 +14,7 @@ export const match = table({ name: 'match' }, {
   history: t.array(t.u8()),
   // After mutual destruction both fleets repair and only the lead ship may change.
   replaying: t.bool(),
-  // Set once the phase is over.
+  // Set once the phase is over. The winner stays empty if both players lost their connection.
   winner: t.option(t.u8()),
   ending: t.option(Ending),
 });

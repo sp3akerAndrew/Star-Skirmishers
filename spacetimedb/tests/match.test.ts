@@ -4,7 +4,7 @@ import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils
 import spacetimedb, * as server from '../src/index';
 import { finishSkirmish } from '../src/flow';
 import type { Fleet, FleetEdit } from '../src/shipyard';
-import { protocol } from '../../src/protocol.mjs';
+import { version } from '../../src/version.mjs';
 
 type Player = { auth: TestAuth };
 const player = (name: string, connection: bigint): Player => ({
@@ -30,10 +30,10 @@ const sell = (slot: number): FleetEdit => ({ tag: 'sellHull', value: { slot } })
 const starter = [buy(0, 0), add(0, 'w1')];
 
 const create = (p: Player, name = '') => {
-  call(p, server.createRoom, { version: protocol, name });
+  call(p, server.createRoom, { version, name });
   return view(p, server.myMatch).code as string;
 };
-const join = (p: Player, code: string, name = '') => call(p, server.joinRoom, { version: protocol, name, code });
+const join = (p: Player, code: string, name = '') => call(p, server.joinRoom, { version, name, code });
 const submit = (p: Player, edits: FleetEdit[] = [], lead = 0) => call(p, server.submitFleet, { edits, lead });
 const finish = (winner: -1 | 0 | 1) => {
   const id = view(ann, server.myMatch).id;
@@ -172,7 +172,7 @@ it('keeps picks, fleets and other rooms private', () => {
 });
 
 it('checks entry to rooms and the match phase', () => {
-  expect(() => call(ann, server.createRoom, { version: protocol - 1, name: '' })).toThrow('LATEST VERSION');
+  expect(() => call(ann, server.createRoom, { version: version - 1, name: '' })).toThrow('LATEST VERSION');
   expect(() => create(ann, '<script>')).toThrow('NAME NOT ALLOWED');
   const code = create(ann);
   expect(code).toMatch(/^[2-9A-HJKMNP-Z]{5}$/);
@@ -204,6 +204,35 @@ it('keeps a decided result when the loser or winner leaves the results screen', 
   }
   call(ann, server.leaveMatch);
   expect(view(bob, server.myMatch)).toMatchObject({ winner: 0, ending: { tag: 'finished' } });
+});
+
+it('keeps the winner of a decided match who leaves during a later skirmish', () => {
+  for (const later of ['design', 'fight']) {
+    begin();
+    submit(ann, starter); submit(bob, starter); finish(0);
+    for (let i = 0; i < 2; i++) {
+      for (const p of [ann, bob]) call(p, server.nextSkirmish);
+      submit(ann); submit(bob); finish(0);
+    }
+    for (const p of [ann, bob]) call(p, server.nextSkirmish);
+    if (later === 'fight') { submit(ann); submit(bob); }
+    expect(phase(ann)).toBe(later);
+    call(ann, server.leaveMatch);
+    expect(view(bob, server.myMatch)).toMatchObject({ phase: { tag: 'over' }, winner: 0, ending: { tag: 'finished' } });
+    call(bob, server.leaveMatch);
+  }
+});
+
+it('names no winner when both players lose their connection', () => {
+  begin();
+  call(ann, server.onDisconnect);
+  wait(5n);
+  call(bob, server.onDisconnect);
+  wait(25n); fireTimers();
+  expect(view(ann, server.myMatch)).toBeUndefined();
+  expect(view(bob, server.myMatch)).toMatchObject({ phase: { tag: 'over' }, winner: undefined, ending: { tag: 'disconnected' } });
+  wait(5n); fireTimers();
+  for (const t of [test.db.match, test.db.seat, test.db.fleet, test.db.awayTimer] as any[]) expect(t.count()).toBe(0n);
 });
 
 it('forfeits after 30 seconds away, but not for a quick return or a second window', () => {

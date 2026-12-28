@@ -96,13 +96,16 @@ function take(ctx: Ctx, f: Fight, queue: () => Queue): Game {
   return game;
 }
 
-function checkpoint(ctx: Ctx, f: Fight, game: Game) {
+/** Saves and snapshots are large. The caller knows whether they exist, so that nothing has to read them to find out. */
+type Write = 'insert' | 'update';
+
+function checkpoint(ctx: Ctx, f: Fight, game: Game, write: Write = 'update') {
   const row = { matchId: f.matchId, step: f.step, json: game.save(), keys0: f.keys0, keys1: f.keys1, missed0: f.missed0, missed1: f.missed1 };
-  if (ctx.db.simState.matchId.find(f.matchId)) ctx.db.simState.matchId.update(row);
-  else ctx.db.simState.insert(row);
+  if (write === 'insert') ctx.db.simState.insert(row);
+  else ctx.db.simState.matchId.update(row);
 }
 
-function show(ctx: Ctx, f: Fight, game: Game, events: SeenEvent[][] = [[], []]) {
+function show(ctx: Ctx, f: Fight, game: Game, events: SeenEvent[][] = [[], []], write: Write = 'update') {
   const picks = [f.pick0, f.pick1];
   const need = game.need.filter(side => picks[side] === undefined);
   for (const s of seatsOf(ctx, f.matchId)) {
@@ -110,13 +113,13 @@ function show(ctx: Ctx, f: Fight, game: Game, events: SeenEvent[][] = [[], []]) 
       player: s.player, matchId: f.matchId, step: f.step, at: ctx.timestamp, startsAt: f.clockAt,
       ...snapshotFor(game, s.side, need, s.side ? f.keys1 : f.keys0, events[s.side]!),
     };
-    if (ctx.db.snapshot.player.find(s.player)) ctx.db.snapshot.player.update(row);
-    else ctx.db.snapshot.insert(row);
+    if (write === 'insert') ctx.db.snapshot.insert(row);
+    else ctx.db.snapshot.player.update(row);
   }
 }
 
 /** Starts the clock after the countdown. Keys from before it no longer count. */
-function run(ctx: Ctx, f: Fight, game: Game) {
+function run(ctx: Ctx, f: Fight, game: Game, write: Write) {
   ctx.db.pilotInput.matchId.delete(f.matchId);
   const next: Fight = {
     ...f, clockAt: new Timestamp(ctx.timestamp.microsSinceUnixEpoch + COUNTDOWN_MICROS), clockStep: f.step,
@@ -124,8 +127,8 @@ function run(ctx: Ctx, f: Fight, game: Game) {
   };
   ctx.db.fight.matchId.update(next);
   ctx.db.fightTimer.insert({ scheduledId: 0n, scheduledAt: ScheduleAt.interval(TICK_MICROS), matchId: f.matchId });
-  checkpoint(ctx, next, game);
-  show(ctx, next, game);
+  checkpoint(ctx, next, game, write);
+  show(ctx, next, game, undefined, write);
   keep(next, game);
 }
 
@@ -137,7 +140,7 @@ export function beginFight(ctx: Ctx, matchId: bigint) {
     matchId, step: 0, clockAt: ctx.timestamp, clockStep: 0,
     keys0: 0, keys1: 0, missed0: 0, missed1: 0, pick0: undefined, pick1: undefined,
   });
-  run(ctx, f, game);
+  run(ctx, f, game, 'insert');
 }
 
 export function endFight(ctx: Ctx, matchId: bigint) {
@@ -163,6 +166,8 @@ export function tickFight(ctx: Ctx, matchId: bigint): Outcome | undefined {
   let due = f.clockStep + Number((elapsed * STEPS_PER_SECOND) / SECOND) - f.step, { clockAt, clockStep, step } = f;
   if (due <= 0) return;
   if (due > MAX_STEPS_PER_TICK) {
+    // Without this, a fight that froze for a moment leaves no trace.
+    console.warn(`FIGHT STALLED match ${matchId}: ${Math.round((due * 1000) / Number(STEPS_PER_SECOND))} ms behind at step ${f.step}`);
     due = MAX_STEPS_PER_TICK;
     clockAt = ctx.timestamp;
     clockStep = step + due;
@@ -187,7 +192,7 @@ export function tickFight(ctx: Ctx, matchId: bigint): Outcome | undefined {
   if (waiting) ctx.db.fightTimer.matchId.delete(matchId);
   const losses = game.losses.slice([...ctx.db.destroyed.matchId.filter(matchId)].length);
   for (const l of losses) ctx.db.destroyed.insert({ id: 0n, matchId, side: l.team, at: l.at });
-  if (waiting || losses.length || step - ctx.db.simState.matchId.find(matchId)!.step >= CHECKPOINT_STEPS) {
+  if (waiting || losses.length || Math.floor(step / CHECKPOINT_STEPS) > Math.floor(f.step / CHECKPOINT_STEPS)) {
     checkpoint(ctx, next, game);
     for (const row of rows) if (row.from + row.keys.length <= step) ctx.db.pilotInput.id.delete(row.id);
   }
@@ -246,5 +251,5 @@ export function pickReplacement(ctx: Ctx, mine: Seat, slot: number) {
   }
   live.delete(f.matchId);
   for (const side of [...game.need]) if (!game.replace(side, picks[side]!)) throw new SenderError('THIS SHIP CANNOT FLY');
-  run(ctx, next, game);
+  run(ctx, next, game, 'update');
 }

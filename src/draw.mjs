@@ -9,17 +9,36 @@ function rect(x,y,w,h,color){
   ctx.fillStyle=color;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))
 }
 
-function label(str,x,y,color =white,size=1,align='center',slant=0,wide=0){
-  let w=(str.length*6-1)*size
-  x=Math.floor(x-(align==='center'?w/2:align==='right'?w:0))
+function letters(c,str,x,y,color,size,slant,wide){
   for(let ch of str){
     let v=glyphs[ch]
     if(v)for(let row=0;row<7;row++){
       const mask=parseInt(v.slice(row*2,row*2+2),16)
-      for(let i=0;i<5;i++)if(mask&(16>>i))rect(x+i*size+(6-row)*slant,y+row*size,size+wide,size,typeof color==='string'?color:color[row])
+      c.fillStyle=typeof color==='string'?color:color[row]
+      for(let i=0;i<5;i++)if(mask&(16>>i))c.fillRect(Math.round(x+i*size+(6-row)*slant),Math.round(y+row*size),Math.round(size+wide),Math.round(size))
     }
     x+=size*6
   }
+}
+// Text is drawn once and kept as an image, because a menu holds thousands of these small squares.
+const texts=new Map(),maxTexts=600
+function label(str,x,y,color =white,size=1,align='center',slant=0,wide=0){
+  let w=(str.length*6-1)*size
+  x=Math.floor(x-(align==='center'?w/2:align==='right'?w:0))
+  const m=ctx.getTransform()
+  // Turned or unevenly scaled text would come out slightly different as an image.
+  if(!str||m.b||m.c||m.a%1||m.d%1||m.e%1||m.f%1||size%1)return letters(ctx,str,x,y,color,size,slant,wide)
+  const key=[str,color,size,slant,wide].join('|')
+  let im=texts.get(key)
+  if(!im){
+    im=document.createElement('canvas')
+    im.width=Math.ceil(str.length*6*size+6*slant+wide)+1;im.height=7*size
+    letters(im.getContext('2d'),str,0,0,color,size,slant,wide)
+    // Timers and counters make new texts all the time. Drop the oldest.
+    if(texts.size>=maxTexts)texts.delete(texts.keys().next().value)
+    texts.set(key,im)
+  }
+  ctx.drawImage(im,x,Math.round(y))
 }
 
 function sprite(i,x,y,w,h,r=0){

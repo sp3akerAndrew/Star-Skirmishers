@@ -103,11 +103,13 @@ export function removePlayer(ctx: Ctx, mine: Seat, ending: 'left' | 'disconnecte
     return;
   }
   if (m.phase.tag === 'over') return;
-  // Between skirmishes, a match that already has a winner keeps that result.
-  const decided = m.phase.tag === 'results' ? result(m.history, ROUNDS).winner : -1;
+  // A match that already has a winner keeps that result, also while the skirmishes after it are played.
+  const decided = result(m.history, ROUNDS).winner;
+  // If the other player is away as well, the connection problem may not be theirs, so nobody wins.
+  const nobody = ending === 'disconnected' && seatsOf(ctx, m.id).every(s => s.awayUntil);
   enter(ctx, m, 'over', decided >= 0
     ? { winner: decided, ending: { tag: 'finished' } }
-    : { winner: 1 - mine.side, ending: { tag: ending } });
+    : { winner: nobody ? undefined : 1 - mine.side, ending: { tag: ending } });
 }
 
 export const isConnected = (ctx: Ctx, player: Identity) => [...ctx.db.connection.player.filter(player)].length > 0;

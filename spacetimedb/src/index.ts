@@ -1,6 +1,6 @@
 import { t, SenderError } from 'spacetimedb/server';
 import { factions } from '../../src/catalog.mjs';
-import { protocol } from '../../src/protocol.mjs';
+import { version as rules } from '../../src/version.mjs';
 import { pickReplacement, queueKeys, tickFight } from './combat';
 import spacetimedb, { awayTimer, fightTimer, fleet, match, seatsOf, snapshot, type Ctx } from './schema';
 import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
@@ -17,7 +17,7 @@ function sit(ctx: Ctx, matchId: bigint, side: number, name: string) {
 }
 
 function checkEntry(ctx: Ctx, version: number) {
-  if (version !== protocol) throw new SenderError('GET THE LATEST VERSION OF THE GAME TO PLAY ONLINE');
+  if (version !== rules) throw new SenderError('RELOAD THE PAGE OR GET THE LATEST VERSION OF THE GAME');
   if (ctx.db.seat.player.find(ctx.sender)) throw new SenderError('YOU ARE ALREADY IN A MATCH');
 }
 
@@ -92,6 +92,11 @@ export const awayTooLong = spacetimedb.reducer({ onSchedule: awayTimer }, { time
   const s = ctx.db.seat.player.find(timer.player);
   if (s?.awayUntil) removePlayer(ctx, s, 'disconnected');
 });
+
+const RulesInfo = t.row('RulesInfo', { version: t.u32() });
+
+// The web page is published only if its rules are the ones that run here.
+export const serverInfo = spacetimedb.anonymousView({ name: 'server_info', public: true }, t.array(RulesInfo), () => [{ version: rules }]);
 
 export const myMatch = spacetimedb.view({ name: 'my_match', public: true }, t.option(match.rowType), ctx => {
   const mine = ctx.db.seat.player.find(ctx.sender);
