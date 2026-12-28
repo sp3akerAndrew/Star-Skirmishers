@@ -239,21 +239,25 @@ function recordKills(ctx: Ctx, matchId: bigint, game: Game) {
   }
 }
 
-/** Stores one key mask per step, starting at `from`. */
+/** Stores one key mask per step, starting at `from`. If all of them are late, the last one counts from the next step. */
 export function queueKeys(ctx: Ctx, mine: Seat, from: number, keys: number[]) {
   const f = ctx.db.fight.matchId.find(mine.matchId);
   // Keys still on their way when a fight ends are normal.
   if (!f) return;
   if (!keys.length || keys.length > MAX_BATCH || from > f.step + MAX_LEAD) throw new SenderError('KEYS OUT OF RANGE');
   if (keys.some(k => k >> KEY_COUNT)) throw new SenderError('NO SUCH KEY');
-  // Nothing moves while a replacement is being chosen, and steps already played cannot change.
+  // Nothing moves while a replacement is being chosen.
   if (!ctx.db.fightTimer.matchId.find(mine.matchId)) return;
-  const late = Math.max(0, f.step - from);
-  if (late >= keys.length) return;
+  const late = Math.max(0, f.step - from), missed = late >= keys.length;
+  // Steps already played cannot change, but the last key of a late batch still tells what the player holds now, so it
+  // counts for the next step. It is queued like any other, so that a rebuilt fight plays it at the same step. Keys from
+  // before a countdown no longer count.
+  if (missed && ctx.timestamp.microsSinceUnixEpoch < f.clockAt.microsSinceUnixEpoch) return;
   let queued = 0;
   for (const row of ctx.db.pilotInput.matchId.filter(mine.matchId)) if (row.side === mine.side) queued++;
   if (queued >= MAX_QUEUED) throw new SenderError('TOO MANY KEYS WAITING');
-  ctx.db.pilotInput.insert({ id: 0n, matchId: mine.matchId, side: mine.side, from: from + late, keys: keys.slice(late) });
+  if (missed) note(ctx, KEYS, () => `KEYS LATE match ${mine.matchId} side ${mine.side}: for step ${from + keys.length - 1}, used from step ${f.step}`);
+  ctx.db.pilotInput.insert({ id: 0n, matchId: mine.matchId, side: mine.side, from: from + late, keys: missed ? keys.slice(-1) : keys.slice(late) });
 }
 
 /** The fight goes on once every player who needs a ship has chosen one. */

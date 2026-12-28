@@ -91,7 +91,7 @@ The module writes to its own log. Each level includes the ones before it.
 |---|---|
 | 0 | Failed checks, errors in a fight, stalls and missing keys. The same problem is logged at most every ten seconds, except stalls |
 | 1 | Also phases, results, destroyed ships, and players who leave, lose their connection or come back |
-| 2 | Also every change of the keys the server uses, with the step. The steps are the same as in the key log |
+| 2 | Also every change of the keys the server uses, with the step, and every batch of keys that was too late. The steps are the same as in the key log |
 
 The owner of the database reads the log and changes the level while the module runs. Set it back to 0 afterwards.
 
