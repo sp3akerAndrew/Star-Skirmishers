@@ -1,0 +1,120 @@
+// Plays online fights in the built game against a stand-in for the server, with updates that arrive late or in bursts,
+// and checks that the player's own ship and laser follow the keys. Time is simulated, so results are always the same.
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+import {duel,diff,TAU} from '../src/combat.mjs'
+import {fleet,purchase,changeLevel} from '../src/fleet.mjs'
+
+const stub={name:'stub',setup(b){
+  b.onResolve({filter:/^spacetimedb\/server$/},()=>({path:'stub',namespace:'stub'}))
+  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const t=new Proxy({},{get:()=>()=>({})})'}))
+}}
+const bundle=await build({entryPoints:['spacetimedb/src/sight.ts'],bundle:true,write:false,format:'esm',plugins:[stub]})
+const {snapshotFor}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
+
+const page=process.argv[2]||'Star_Skirmishers_1.11.html'
+const program=readFileSync(page,'utf8').split('<script type=module>')[1].split('</script>')[0]
+const random=seed=>()=>((seed=Math.imul(seed^seed>>>15,seed|1),seed^=seed+Math.imul(seed^seed>>>7,seed|61),(seed^seed>>>14)>>>0)/4294967296)
+
+const noop=()=>{},Async=(async()=>{}).constructor
+async function open(link){
+  const paint={addColorStop:noop},kinds={measureText:()=>({width:1}),createLinearGradient:()=>paint,createRadialGradient:()=>paint,
+    getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(4*w*h)}),createImageData:(w,h)=>({data:new Uint8ClampedArray(4*w*h)})}
+  const context=new Proxy({},{get:(_,k)=>kinds[k]||noop,set:()=>true})
+  const canvas=()=>({width:1280,height:720,style:{},getContext:()=>context,getBoundingClientRect:()=>({left:0,top:0,width:1280,height:720})})
+  const main=canvas(),window={},store={getItem:()=>null,setItem:noop},page={now:0,next:null}
+  const document={createElement:canvas,querySelector:q=>q==='canvas'?main:{classList:{toggle:noop},remove:noop},querySelectorAll:()=>[]}
+  const args={window,document,localStorage:store,sessionStorage:store,requestAnimationFrame:f=>{page.next=f},performance:{now:()=>page.now},Image:class{set src(_){queueMicrotask(()=>this.onload?.())}decode=async()=>{}},link}
+  const game=await new Async(...Object.keys(args),program+'\n;draw=noop=>{};spacetime={connect:link};openOnline();return {see:()=>({state,game,online,journal})}')(...Object.values(args))
+  return Object.assign(page,{window,see:game.see,frame(ms){page.now+=ms;page.next(page.now)}})
+}
+
+/** way(t) is the delay in ms of something sent at t ms. Nothing overtakes what was sent before it. */
+async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
+  const chance=random(7),fleets=[0,1].map(()=>{const f=fleet(2000,6,false,1);f.cash=5000;purchase(f,0,1);for(const k of ['w13','s1'])changeLevel(f,0,k);return f})
+  const server=duel(fleets,[0,0],5),ahead=5e6,starts=2500,queue=new Map(),events=[[],[]]
+  let step=0,held=0,missed=0,ticks=0,used=[],refused=0,lastDown=0,lastUp=0,o,row=null
+  const mail=[],post=(at,run)=>{mail.push({at,run});mail.sort((a,b)=>a.at-b.at)}
+  const arrive=(t,way,last)=>Math.max(last,t+way(t))
+  const match={code:'AAAAA',phase:'fight',history:[],replaying:false},stamp=ms=>(ahead+ms)/1000
+  const api={
+    match:()=>match,seats:()=>[{side:0,me:true,name:'A',faction:1,ready:false,away:false},{side:1,me:false,name:'B',faction:1,ready:false,away:false}],
+    fleet:()=>({base:fleets[0],draft:fleets[0],lead:0}),sight:()=>row,losses:()=>new Set(),close:noop,
+    call(what,a){return new Promise((yes,no)=>{
+      lastUp=arrive(page.now,up,lastUp)
+      post(lastUp,t=>{
+        const bad=a.from>step+240
+        if(bad)refused++;else a.keys.forEach((k,i)=>{if(a.from+i>=step)queue.set(a.from+i,k)})
+        lastDown=arrive(t,down,lastDown);post(lastDown,()=>bad?no(Error('KEYS OUT OF RANGE')):yes())
+      })
+    })}
+  }
+  const page=await open(options=>{o=options;return api})
+  const see=t=>{
+    const s=structuredClone(snapshotFor(server,0,[],held,events[0].splice(0)))
+    const news={...s,step,at:0,clock:0,sent:stamp(t),countdown:(starts-t)/1000}
+    lastDown=arrive(t,down,lastDown);post(lastDown,()=>{row=news;o.onChange([news])})
+  }
+  o.onStatus('ready');see(0)
+  const keys=new Map(),wrong={turn:0,beam:0},slow=[];let frames=0,lastAngle=null,change=0,want={turn:0,fire:false},since=0,plan=600,late=null
+  const key=(code,on)=>{if(!!keys.get(code)===on)return;keys.set(code,on);page.window[on?'onkeydown':'onkeyup']({code,repeat:false,preventDefault:noop})}
+  for(let t=0;t<seconds*1000;){
+    const ms=1000/fps+hitch(t);t+=ms
+    // Everything between two frames, in order.
+    for(;;){
+      const tick=ticks*33.333,letter=mail[0]?.at??Infinity
+      if(Math.min(tick,letter)>t)break
+      if(letter<=tick){page.now=letter;const m=mail.shift();m.run(m.at);await 0;await 0;await 0;continue}
+      ticks++
+      const due=Math.floor((tick-starts)*.12)-step
+      if(due<=0)continue
+      for(let n=0;n<due;n++){
+        const k=queue.get(step);queue.delete(step)
+        if(k!==undefined){held=k;missed=0}else if(++missed>30)held=0
+        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),[]]);step++
+        for(const e of server.events)events[0].push({kind:e.kind,side:e.ship?.team??e.t,own:!!e.ship,jumping:false,place:{x:e.x,y:e.y}})
+        server.events.length=0
+        for(const s of server.ships){s.hp=s.cfg.hp;s.energy=s.cfg.bat}
+      }
+      see(tick)
+    }
+    if(t>starts+1500&&t>since+plan){
+      want={turn:Math.floor(chance()*3)-1,fire:chance()<.5};since=t;plan=250+chance()*500;late=null
+      key('KeyA',want.turn<0);key('KeyD',want.turn>0);key('KeyF',want.fire)
+    }
+    page.now=t-ms;page.frame(ms)
+    const {state,game,online}=page.see()
+    if(state!=='fight'||t<starts+1500)continue
+    const angle=game.ships[0].angle,moved=lastAngle===null?0:diff(angle-lastAngle,TAU);lastAngle=angle
+    if(process.env.TRACE===name)console.log(Math.round(t),want.turn,want.fire,moved.toFixed(4),'step',online.step,'news',online.sight.step,'at',online.at,'beam',game.lines.filter(l=>l.owner===0).length)
+    // Give each change of keys 100 ms: a beam fades that long.
+    if(t-since<100)continue
+    frames++
+    if(want.turn?Math.sign(moved)!==want.turn||Math.abs(moved)<.004:Math.abs(moved)>.015)wrong.turn++
+    if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
+  }
+  const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
+  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,turn:wrong.turn,beam:wrong.beam,refused}
+}
+
+const steady=()=>50,rough=random(3),jitter=()=>40+rough()*40
+// Every few seconds, updates trickle in more and more slowly until they are over a second late, and then all at once.
+const trickle=t=>{const x=(t-6000)%4000;return t<6000||x>2600?50:50+Math.min(1300,x*.55)}
+const outage=t=>{const x=(t-6000)%4000;return t<6000||x>700?50:50+700-x}
+const results=[]
+for(const c of [
+  {name:'steady',down:steady},{name:'jitter',down:jitter},{name:'far away',down:()=>150},
+  {name:'trickle',down:trickle,up:steady},{name:'outage',down:outage},{name:'hitches',down:steady,hitch:t=>t>6000&&t%2000<17?250:0}
+])results.push(await play({seconds:30,...c}))
+console.table(results)
+if(!process.env.MEASURE){
+  for(const r of results){
+    assert.equal(r.refused,0,r.name+': no keys refused')
+    assert.ok(r.pressed>5&&r.logged>100,r.name+': keys and news are in the log')
+    // Keys more than a second and a half past the last news are not played, so a very late server still shows.
+    assert.ok(r.turn<=r.frames*.03,r.name+': the ship turns with the keys')
+    assert.ok(r.beam<=r.frames*.02,r.name+': the laser follows its key')
+  }
+  console.log('PASS the ship and its laser follow the keys when updates are late')
+}

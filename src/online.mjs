@@ -9,6 +9,27 @@ const online={link:null,status:'',error:'',busy:false,key:'',seat:0,names:['',''
 const pilotKey='ss11-online-player'
 const mirror=side=>side^online.seat
 
+// The last minutes of online fights, kept in this browser only. It can be saved as a file from the menu of an online
+// match, to compare the keys that were pressed with the ones the server used. Times are in milliseconds.
+const journal={keys:[],steps:[],news:[],events:[]}
+const logged=(list,...entry)=>{const all=journal[list];all.push([Math.round(performance.now()*10)/10,...entry]);if(all.length>30000)all.splice(0,5000)}
+const actions=['thrust','left','right','weapon 1','weapon 2','weapon 3','weapon 4','ability 1','ability 2','jump','ability 3']
+/** change: 0 released, 1 pressed, 2 still held although the game had let go of it. Only keys of the game are kept. */
+function logKey(code,change){
+  if(mode!=='online'||!['launch','fight'].includes(state))return
+  const k=bindings.map(row=>row.indexOf(code)).find(k=>k>=0)
+  if(k!==undefined)logged('keys',actions[k],change,state)
+}
+function logEvent(...event){if(mode==='online'&&['launch','fight'].includes(state))logged('events',...event)}
+function saveJournal(){
+  const text=JSON.stringify({about:{version,saved:new Date().toISOString(),now:performance.now(),seat:online.seat,code:online.code,actions,
+    keys:'time, action, 0 released / 1 pressed / 2 held but ignored, screen',steps:'time, step, keys as bits. Only changes.',
+    news:'time, server step, keys the server used for the step before, keys sent for it (null if none), steps played ahead, server time in seconds',events:'time, event, details'},...journal})
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download='star-skirmishers-log.json';a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}
+
 /** The changes that turn the fleet from the start of the phase into the one in the bay, for the server to repeat. */
 export function fleetEdits(from,to){
   const f=clone(from),edits=[]
@@ -100,12 +121,14 @@ function onlineSync(rows){
     if(!online.sight&&link.sight())onlineSight(link.sight(),mine)
     if(!online.sight)return
     const need=online.sight.need.map(mirror)
-    // The last destroyed ship stays on screen until its loss is confirmed.
-    part=unconfirmed().length?'fly':need.includes(0)?'choose':need.length?'wait':'fly'
+    part=need.includes(0)?'choose':need.length?'wait':'fly'
   }
   const key=[m.phase,m.history.length,m.replaying,part].join()
   // The countdown stands still while the menu is open, so follow the server when it has started.
-  if(key===online.key){if(state==='launch'&&online.sight.countdown<=0)go('fight');return}
+  const same=key===online.key
+  // During a fight the next frame does this, so that news arriving in a burst is worked through only once.
+  if(online.sight&&!(same&&state==='fight'))onlinePredict()
+  if(same){if(state==='launch'&&online.sight.countdown<=0)go('fight');return}
   const before=online.key
   online.key=key;online.error='';online.batch=[]
   if(m.phase!=='fight')online.sight=null
@@ -165,34 +188,33 @@ async function onlineNext(){
 // A fight in the browser has three parts. online.sight is the latest news from the server, always a little old.
 // online.sim is the same simulation the server runs. It starts from that news and repeats the keys sent since
 // then, so your own ship and shots react at once. game is what the drawing code shows: positions from the
-// simulation, but HP, hits and shields from the server, and destroyed ships only once they are confirmed.
+// simulation, but HP, hits, shields and destroyed ships from the server.
 const keyList=mask=>Array.from({length:11},(_,k)=>!!(mask>>k&1))
 const lossKey=l=>l.side+':'+l.at
-const unconfirmed=()=>{const sure=online.link.losses();return online.sight.losses.filter(l=>!sure.has(lossKey(l)))}
 // What the player hears at once. The server's report of the same thing is skipped.
 const instant=new Set(['charged','twins','plasma','rocket','assist','pop','boom','hum','warp'])
 const tough={hp:1e6,invincible:true,down:false}
 
+/** Takes in one snapshot. onlinePredict then brings the simulation up to date with the latest one. */
 function onlineSight(row,mine){
   const now=performance.now()
   if(!online.sight||!game?.online||row.step<online.sight.step){
     game={online:true,opts:{},seen:[new Set(),new Set()],events:[],done:false,winner:-1,ships:[]}
     const foe={ships:[{id:0,fac:faction[1],name:'',kills:0,levels:{},w:[],a:[]}]}
     online.sim=duel([mine.base,foe],[row.me.slot,0],1)
-    Object.assign(online,{sight:null,clock:null,step:null,at:row.step,heard:row.step,keys:new Map(),mask:0,shown:[],slip:[],foeKeys:[],unsure:0,wreck:[]})
-    const sure=online.link.losses()
-    online.blown=new Set(row.losses.map(lossKey).filter(k=>sure.has(k)))
+    Object.assign(online,{sight:null,played:null,lead:null,step:null,at:row.step,heard:row.step,keys:new Map(),mask:0,batch:[],shown:[],slip:[],foeKeys:[],news:[]})
+    online.blown=new Set(row.losses.map(lossKey))
   }
   const old=online.sight,replaced=game.ships[0]?.slot!==row.me.slot
-  // The server's step number right now, not counting the time the news took. Smoothed, because news arrives unevenly.
-  const seen=row.step-Math.max(0,row.countdown)*120-now*.12
-  online.clock=online.clock===null||Math.abs(seen-online.clock)>30?seen:online.clock+(seen-online.clock)*.1
+  online.lead=serverLead(online.lead,row.sent-now/1000,old?(now-online.since)/1000:0)
+  // The step that was due when the server's clock stood at zero. It changes only if the fight itself was held up.
+  online.zero=row.step-(Math.max(0,row.countdown)+row.sent)*120
   // If the server had to play a step without its keys, send them a little earlier from now on.
   const sent=online.keys.get(row.step-1)
   online.margin=sent!==undefined&&sent!==row.me.keys?Math.min(30,online.margin+2):Math.max(8,online.margin-.005)
+  logged('news',row.step,row.me.keys,sent??null,(online.step??row.step)-row.step,row.sent)
   for(const step of online.keys.keys())if(step<row.step-1)online.keys.delete(step)
 
-  const visible=row.foe.tag==='visible',wasVisible=old?.foe.tag==='visible'
   const team=mine.base.ships.map((b,slot)=>{
     if(!b)return null
     const r=row.reserves.find(r=>r.slot===slot),s=pilot({...b,kills:r?.kills??b.kills},0,slot)
@@ -204,14 +226,21 @@ function onlineSight(row,mine){
     theme:row.theme,sky:row.sky,need:row.need.map(mirror),ships:[me,foe],teams:[team,[]],
     reserves:i=>i?[]:team.filter(p=>p&&p!==me&&row.reserves.some(r=>r.slot===p.slot))
   })
-  if(visible)remember(game)
+  if(row.foe.tag==='visible')remember(game)
+  online.sight=row;online.since=now;online.news.push(row)
+}
 
-  // Start the simulation from this news and repeat everything up to where it was.
-  const {keys:used,kills,cool,hp,...own}=row.me,sim=online.sim
+/** Starts the simulation from the latest news and repeats everything up to where it was. */
+function onlinePredict(){
+  const row=online.sight,old=online.played
+  if(row===old)return
+  online.played=row
+  const [me,foe]=game.ships,{keys:used,kills,cool,hp,...own}=row.me,sim=online.sim
+  const visible=row.foe.tag==='visible',wasVisible=old?.foe.tag==='visible',replaced=old?.me.slot!==own.slot
   sim.teams[0].forEach((p,slot)=>{if(p)p.hp=row.reserves.some(r=>r.slot===slot)?1:0})
   const s=Object.assign(sim.teams[0][own.slot],own,tough,{armor:[...own.armor],lit:[...own.lit],
     cool:Object.fromEntries(me.gear.map((q,i)=>[q.id,cool[i]])),last:keyList(used),ramReady:false,igniter:{x:0,y:0,team:1,slot:0,power:0}})
-  s.exited=own.exited||hp<=0&&!unsureOf(row,0)
+  s.exited=own.exited||hp<=0
   const steps=visible&&wasVisible?row.step-old.step:0,turned=steps>0?diff(row.foe.value.angle-old.foe.value.angle,TAU)/(steps*dt):0
   const turning=Math.abs(turned)>.3&&steps<30&&!foe.jump?Math.sign(turned):0
   online.foeKeys=[visible&&foe.thrust,turning<0,turning>0]
@@ -223,9 +252,9 @@ function onlineSight(row,mine){
       remaining:p.left,hp:1,max:1,dmg:0,detect:0})),
     waves:row.waves.map(w=>({...w,owner:mirror(w.side),v:w.speed,dmg:0}))
   })
-  const to=online.at
+  const to=Math.min(online.at,online.step??online.at)
   online.at=row.step
-  simulate(Math.min(to,row.step+90))
+  simulate(Math.min(to,row.step+maxLead))
   // Where the new prediction differs from the old one, glide there instead of jumping.
   online.slip=[!replaced,visible&&wasVisible].map((same,i)=>{
     const last=online.shown[i],p=sim.ships[i]
@@ -233,21 +262,18 @@ function onlineSight(row,mine){
     const slip={x:diff(last.x-p.x,W),y:diff(last.y-p.y,H),angle:diff(last.angle-p.angle,TAU)}
     return dist(slip.x,slip.y)>160?{x:0,y:0,angle:0}:slip
   })
-  online.sight=row;online.since=now
-  for(const e of row.events){
+  for(const news of online.news.splice(0))for(const e of news.events){
     const who=mirror(e.side)
-    if(e.kind==='kill')online.wreck[who]=e.place
-    if(e.kind==='kill'||e.kind==='aftermath'||e.own&&!who&&instant.has(e.kind)&&!row.me.exited)continue
+    if(e.kind==='kill'||e.kind==='aftermath'||e.own&&!who&&instant.has(e.kind)&&!news.me.exited)continue
     // A cloaked ship can be heard but not placed. Its sparks land out of view.
     let {x,y}=e.place||{x:wrap(camera.x+W/2,W),y:camera.y}
     // Ships are drawn ahead of the news, so their hits move along with them.
-    const real=who?visible&&row.foe.value:row.me,p=sim.ships[who]
+    const real=who?visible&&news.foe.tag==='visible'&&news.foe.value:news.me,p=sim.ships[who]
     if(e.place&&real&&['hit','shield','crack'].includes(e.kind)){x+=diff(p.x-real.x,W);y+=diff(p.y-real.y,H)}
     game.events.push({kind:e.kind,x,y,t:who,ship:e.jumping?{jump:4.6}:null})
   }
   onlineShow(0)
 }
-const unsureOf=(row,i)=>row.losses.some(l=>mirror(l.side)===i&&!online.blown.has(lossKey(l)))
 
 function simulate(to){
   const sim=online.sim,[s]=sim.ships
@@ -264,20 +290,16 @@ function simulate(to){
 
 /** Puts the simulation and the server's news together for the drawing code. */
 function onlineShow(sec){
-  const row=online.sight,sim=online.sim,[me,foe]=game.ships,sure=online.link.losses(),fade=Math.exp(-sec/.1)
-  const fallen=row.losses.filter(l=>sure.has(lossKey(l))&&!online.blown.has(lossKey(l)))
+  const row=online.sight,sim=online.sim,[me,foe]=game.ships,fade=Math.exp(-sec/.1)
+  const fallen=row.losses.filter(l=>!online.blown.has(lossKey(l)))
   for(const l of fallen)online.blown.add(lossKey(l))
-  const waiting=[0,1].map(i=>unsureOf(row,i))
-  online.unsure=waiting.includes(true)?online.unsure+sec:0
 
   const {armor,lit,flash,reveal,hp}=row.me,s=sim.ships[0]
   Object.assign(me,s,{armor:[...armor],lit:[...lit],flash,reveal,invincible:false,exited:row.me.exited,
     // Your ship leaves when the server says so, not when the prediction does.
-    jump:s.exited&&!row.me.exited&&hp>0?.01:s.jump,hp:waiting[0]?Math.max(hp,.01):hp})
-  // Your kill counts once the other ship is confirmed as destroyed.
-  me.build.kills=row.me.kills-(waiting[1]?1:0)
+    jump:s.exited&&!row.me.exited&&hp>0?.01:s.jump,hp})
+  me.build.kills=row.me.kills
   if(row.foe.tag==='visible'){const {x,y,vx,vy,angle}=sim.ships[1];Object.assign(foe,{x,y,vx,vy,angle})}
-  else if(row.foe.tag==='destroyed'&&waiting[1]){foe.x=wrap(foe.x+foe.vx*sec,W);foe.y=wrap(foe.y+foe.vy*sec,H)}
   else if(row.foe.tag==='destroyed')foe.hp=0
   else if(row.foe.tag==='escaped')foe.exited=true
   ;[me,foe].forEach((p,i)=>{
@@ -290,20 +312,27 @@ function onlineShow(sec){
   const recent=performance.now()-online.since<100,real=row.foe.tag==='visible'&&row.foe.value
   Object.assign(game,{
     time:sim.time,bodies:sim.bodies,shots:sim.shots,waves:sim.waves,
-    after:online.blown.size&&!waiting.includes(true)?row.after??null:null,
-    losses:row.losses.filter(l=>online.blown.has(lossKey(l))).map(l=>({team:mirror(l.side),id:l.hull,at:l.at})),
+    after:row.after??null,
+    losses:row.losses.map(l=>({team:mirror(l.side),id:l.hull,at:l.at})),
     lines:[...sim.lines.filter(l=>!l.owner),...recent?row.lines.filter(l=>l.side!==online.seat).map(l=>({...l,
       x:l.x+(real?foe.x-real.x:0),y:l.y+(real?foe.y-real.y:0),a:l.angle,d:l.length,flame:l.spread!==undefined})):[]]
   })
   for(const l of fallen){
     const who=mirror(l.side),p=game.ships[who]
     // A ship that was cloaked had no known position until now.
-    if(hidden(p))Object.assign(p,online.wreck[who],{cloak:0})
+    if(hidden(p))Object.assign(p,row.events.find(e=>e.kind==='kill'&&e.side===l.side)?.place,{cloak:0})
     game.events.push({kind:'aftermath'},{kind:'kill',x:p.x,y:p.y,t:p.team,ship:p})
   }
   if(state==='fight')effects()
   else game.events.length=0
 }
+
+/**
+ * How far the server's clock is ahead of this one, from the times a snapshot was sent and received. A snapshot can
+ * only be late, never early, so the largest value is the best one. A held-up connection must not look like a slower
+ * server, or keys would be sent for the wrong steps. It sinks slowly, in case the connection has become slower for good.
+ */
+export const serverLead=(lead,seen,since)=>lead===null?seen:Math.max(seen,lead-Math.min(since,1)*.01)
 
 /** The step to send keys for next: normally the same one, but moved when it is far from the aim, and never too far past the last news. */
 export function keyStep(step,aim,last){
@@ -312,34 +341,45 @@ export function keyStep(step,aim,last){
 }
 
 function onlineFight(sec){
+  if(online.status!=='ready'||!online.sight)return
+  onlinePredict()
   const row=online.sight
-  if(online.status!=='ready'||!row)return
+  if(sec>.05)logEvent('slow picture',Math.round(sec*1000))
   if(!row.need.length){
     // Play ahead of the server by the time keys take to arrive, plus some spare.
-    const now=performance.now(),aim=online.clock+(now+(online.delay||100))*.12+online.margin
-    const next=keyStep(online.step,aim,row.step)
-    if(next!==online.step){online.step=next;online.batch=[]}
-    // Small differences are made up by running slightly faster or slower.
-    accum+=sec*(1+clamp((aim-online.step)/60,-.1,.1))
+    const now=performance.now(),aim=online.zero+(online.lead+(now+(online.delay||100))/1000)*120+online.margin
+    const next=keyStep(online.step,aim,row.step),skipped=online.step===null?0:next-online.step
+    online.mask=readKeys(0).slice(0,11).reduce((all,down,k)=>down?all|1<<k:all,0)
+    if(skipped)logEvent('steps moved',online.step,next)
+    // After a hitch in the picture, the keys held now stand in for the ones that were not read.
+    if(skipped>0&&skipped<=maxLead)while(online.step<next)playKeys()
+    else if(skipped||online.step===null){online.step=next;online.batch=[]}
+    // Small differences are made up by running slightly faster or slower. The smallest are left alone, for a steady picture.
+    const off=aim-online.step
+    accum+=sec*(1+(Math.abs(off)<4?0:clamp(off/60,-.1,.1)))
     while(accum>=dt){
       accum-=dt
       online.mask=readKeys(0).slice(0,11).reduce((all,down,k)=>down?all|1<<k:all,0)
       pendingKeys.clear()
       // The server has paused, or its news is held up. It would refuse keys from here on.
-      if(online.step>=row.step+maxLead)continue
-      online.keys.set(online.step++,online.mask);online.batch.push(online.mask)
+      if(online.step>=row.step+maxLead){online.sim.lines.length=0;logEvent('held up',online.step);continue}
+      playKeys()
     }
-    if(online.batch.length>=4){
+    while(online.batch.length>=4){
       const keys=online.batch.splice(0,60)
       online.link.call('sendInput',{from:online.step-online.batch.length-keys.length,keys}).then(()=>{
-        const took=Math.min(500,performance.now()-now)
-        online.delay=online.delay?online.delay+(took-online.delay)*.1:took
-      }).catch(()=>{})
+        // Like the server's clock: a delay in passing says little about the usual one.
+        const took=Math.min(500,performance.now()-now),usual=online.delay
+        online.delay=!usual?took:usual+(took-usual)*(took<usual?.2:.01)
+      }).catch(e=>logEvent('keys refused',String(e?.message||e).slice(0,80)))
     }
-    // Without news for a while, guessing on makes no sense.
-    simulate(Math.min(online.step,row.step+90))
+    simulate(online.step)
   }
   onlineShow(sec)
+}
+function playKeys(){
+  if(online.mask!==(online.keys.get(online.step-1)??0))logged('steps',online.step,online.mask)
+  online.keys.set(online.step++,online.mask);online.batch.push(online.mask)
 }
 
 function onlineFoe({tag,value},last){
@@ -421,11 +461,11 @@ function overView(){
   logo(faction[0],640-(faction[0]?158:207),250)
   label(online.names[0],640,370,ice,3)
   button('MAIN MENU',424,480,432,65,()=>go('home'),ice,3)
+  button('SAVE KEY LOG',424,570,432,44,saveJournal,paper,2)
 }
 /** Shown on top of whichever screen is open. */
 function onlineBanner(){
   const text=online.status==='lost'?'CONNECTION LOST. RECONNECTING...':
-    state==='fight'&&online.unsure>1?'WAITING FOR THE SERVER TO CONFIRM...':
     online.forfeitAt&&!['over','home'].includes(state)?(online.names[1]||'THE OTHER PLAYER')+' LOST CONNECTION. FORFEIT IN '+Math.max(0,Math.ceil(online.forfeitAt-clock)):
     online.error&&['deploy','choose','results'].includes(state)?online.error:''
   if(text){panel(200,6,880,28,red,'#1c0b10f2');label(text,640,13,white,2)}
