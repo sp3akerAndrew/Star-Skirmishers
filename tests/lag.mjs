@@ -95,7 +95,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0}){
     if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
   }
   const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
-  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,turn:wrong.turn,beam:wrong.beam,refused}
+  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused}
 }
 
 const steady=()=>50,rough=random(3),jitter=()=>40+rough()*40
@@ -112,6 +112,7 @@ if(!process.env.MEASURE){
   for(const r of results){
     assert.equal(r.refused,0,r.name+': no keys refused')
     assert.ok(r.pressed>5&&r.logged>100,r.name+': keys and news are in the log')
+    if(['steady','jitter','far away'].includes(r.name))assert.equal(r.failed,'',r.name+': no check fails on a good connection')
     // Keys more than a second and a half past the last news are not played, so a very late server still shows.
     assert.ok(r.turn<=r.frames*.03,r.name+': the ship turns with the keys')
     assert.ok(r.beam<=r.frames*.02,r.name+': the laser follows its key')

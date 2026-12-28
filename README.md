@@ -73,6 +73,34 @@ SS_SERVER=ws://127.0.0.1:3000 npm run build
 
 In PowerShell, run `$env:SS_SERVER='ws://127.0.0.1:3000'` first and then `npm run build`. `SS_DATABASE` sets another database name. A build without `SS_SERVER` uses the main server.
 
+### Finding bugs in online play
+
+Checks in the game and in the module look for things that must never happen, such as a key that stays held, a laser without a fire key or a battery above its limit. A failed check is logged and never stops the fight.
+
+In the game, choose Debug in the match menu. The choice is remembered.
+
+| Level | What it adds |
+|---|---|
+| Off | Keys, server updates and failed checks go into the key log |
+| On screen | Shows the delay, the age of the last update, your keys, the server's keys and the last failed check |
+| Full | Also puts every frame into the key log and writes events to the browser's console |
+
+The module writes to its own log. Each level includes the ones before it.
+
+| Level | What it logs |
+|---|---|
+| 0 | Failed checks, errors in a fight, stalls and missing keys. The same problem is logged at most every ten seconds, except stalls |
+| 1 | Also phases, results, destroyed ships, and players who leave, lose their connection or come back |
+| 2 | Also every change of the keys the server uses, with the step. The steps are the same as in the key log |
+
+The owner of the database reads the log and changes the level while the module runs. Set it back to 0 afterwards.
+
+```sh
+spacetime logs star-skirmishers -s maincloud -n 200
+spacetime sql star-skirmishers "INSERT INTO debug_setting (id, level) VALUES (0, 2)" -s maincloud
+spacetime sql star-skirmishers "DELETE FROM debug_setting" -s maincloud
+```
+
 The browser and the server must have the same rules. `node build.mjs` writes a version of the shared files (`catalog`, `fleet`, `combat` and `protocol`) to `src/version.mjs`, and the server refuses players whose version is another one. So after a change to these files, build, commit `src/version.mjs`, publish the module with `--server maincloud` while nobody is playing, and then merge. `node check-server.mjs` tells whether the main server has the same version. The web page is not published until it does.
 
 If a fight falls more than half a second behind, the server writes `FIGHT STALLED` to its log. `spacetime logs star-skirmishers --server maincloud` shows it.

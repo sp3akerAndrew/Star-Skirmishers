@@ -2,6 +2,7 @@ import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp, type Identity } from 'spacetimedb';
 import { commit, income, result } from '../../src/fleet.mjs';
 import { beginFight, endFight } from './combat';
+import { EVENTS, note } from './debug';
 import { match, seatsOf, type Ctx, type Seat } from './schema';
 import { newFleet, type Fleet } from './shipyard';
 
@@ -33,6 +34,7 @@ export function newCode(ctx: Ctx): string {
 /** Moves the match on and clears both ready marks. */
 export function enter(ctx: Ctx, m: Match, phase: PhaseName, change: Partial<Match> = {}) {
   ctx.db.match.id.update({ ...m, ...change, phase: { tag: phase } });
+  note(ctx, EVENTS, () => `PHASE match ${m.id} room ${m.code}: ${m.phase.tag} to ${phase}, results ${(change.history ?? m.history).join('') || 'none'}`);
   for (const s of seatsOf(ctx, m.id)) ctx.db.seat.player.update({ ...s, ready: false });
 }
 
@@ -92,6 +94,7 @@ export function continueMatch(ctx: Ctx, m: Match) {
 
 /** Removes a player. If a match was under way, the player who stays is told how it ended. */
 export function removePlayer(ctx: Ctx, mine: Seat, ending: 'left' | 'disconnected') {
+  note(ctx, EVENTS, () => `PLAYER GONE match ${mine.matchId} side ${mine.side}: ${ending}`);
   ctx.db.seat.player.delete(mine.player);
   ctx.db.fleet.player.delete(mine.player);
   ctx.db.awayTimer.player.delete(mine.player);
@@ -119,11 +122,14 @@ export function markAway(ctx: Ctx, player: Identity) {
   if (!s || s.awayUntil) return;
   const awayUntil = new Timestamp(ctx.timestamp.microsSinceUnixEpoch + AWAY_MICROS);
   ctx.db.seat.player.update({ ...s, awayUntil });
+  note(ctx, EVENTS, () => `PLAYER AWAY match ${s.matchId} side ${s.side}`);
   ctx.db.awayTimer.insert({ scheduledId: 0n, scheduledAt: ScheduleAt.time(awayUntil.microsSinceUnixEpoch), player });
 }
 
 export function markBack(ctx: Ctx, player: Identity) {
   ctx.db.awayTimer.player.delete(player);
   const s = ctx.db.seat.player.find(player);
-  if (s?.awayUntil) ctx.db.seat.player.update({ ...s, awayUntil: undefined });
+  if (!s?.awayUntil) return;
+  ctx.db.seat.player.update({ ...s, awayUntil: undefined });
+  note(ctx, EVENTS, () => `PLAYER BACK match ${s.matchId} side ${s.side}`);
 }

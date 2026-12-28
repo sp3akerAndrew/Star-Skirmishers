@@ -1,6 +1,7 @@
 import { t, SenderError } from 'spacetimedb/server';
 import { factions } from '../../src/catalog.mjs';
 import { version as rules } from '../../src/version.mjs';
+import { report } from './debug';
 import { pickReplacement, queueKeys, tickFight } from './combat';
 import spacetimedb, { awayTimer, fightTimer, fleet, match, seatsOf, snapshot, type Ctx } from './schema';
 import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
@@ -67,7 +68,15 @@ export const chooseReplacement = spacetimedb.reducer({ slot: t.u8() }, (ctx, { s
 
 export const fightTick = spacetimedb.reducer({ onSchedule: fightTimer }, { timer: fightTimer.rowType }, (ctx, { timer }) => {
   if (!ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('NOT ALLOWED');
-  const winner = tickFight(ctx, timer.matchId);
+  let winner;
+  try {
+    winner = tickFight(ctx, timer.matchId);
+  } catch (e) {
+    // The error still has to undo this tick, but the log should say which fight it stopped.
+    const f = ctx.db.fight.matchId.find(timer.matchId);
+    report(ctx, timer.matchId, 'FIGHT ERROR', `step ${f?.step}, keys ${f?.keys0} and ${f?.keys1}: ${e}`);
+    throw e;
+  }
   if (winner !== undefined) finishSkirmish(ctx, timer.matchId, winner);
 });
 
