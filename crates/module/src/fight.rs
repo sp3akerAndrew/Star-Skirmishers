@@ -4,8 +4,8 @@ use crate::flow::{abandon, finish_skirmish};
 use crate::tables::*;
 use shared::combat::{Game, Keys, Options};
 use shared::sight::{seen_event, SeenEvent, Sight};
-use shared::{decode, encode, KEY_COUNT};
-use spacetimedb::{reducer, Identity, ReducerContext, ScheduleAt, Table, TimeDuration, Timestamp};
+use shared::{encode, KEY_COUNT};
+use spacetimedb::{reducer, ReducerContext, ScheduleAt, Table, TimeDuration, Timestamp};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -359,10 +359,4 @@ pub fn pick_replacement(ctx: &ReducerContext, mine: &Seat, slot: u8) -> Result<(
     }
     run(ctx, next, game, Write::Update);
     Ok(())
-}
-
-/// What a player sees at this moment. For tests.
-#[cfg(test)]
-pub fn sight_of(ctx: &ReducerContext, player: Identity) -> Option<Sight> {
-    decode(&ctx.db.snapshot().player().find(player)?.sight)
 }

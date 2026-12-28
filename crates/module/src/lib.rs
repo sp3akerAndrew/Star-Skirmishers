@@ -10,7 +10,7 @@ use flow::*;
 use shared::catalog::FACTIONS;
 use shared::edits::{design, name_allowed, Edit};
 use shared::encode;
-use spacetimedb::{reducer, view, AnonymousViewContext, Identity, ReducerContext, SpacetimeType, Table, Timestamp, ViewContext};
+use spacetimedb::{reducer, view, AnonymousViewContext, ReducerContext, SpacetimeType, Table, Timestamp, ViewContext};
 use tables::*;
 
 fn sit(ctx: &ReducerContext, room: u64, side: u8, name: &str) -> Result<(), String> {
@@ -204,10 +204,4 @@ fn my_fleet(ctx: &ViewContext) -> Option<FleetRow> {
 #[view(accessor = my_snapshot, public)]
 fn my_snapshot(ctx: &ViewContext) -> Option<Snapshot> {
     ctx.db.snapshot().player().find(ctx.sender())
-}
-
-/// For tests, which call reducers as one player or the other.
-#[cfg(test)]
-fn seat_of(ctx: &ReducerContext, player: Identity) -> Option<Seat> {
-    ctx.db.seat().player().find(player)
 }

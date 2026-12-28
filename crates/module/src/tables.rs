@@ -4,7 +4,7 @@
 use crate::fight::fight_tick;
 use crate::away_too_long;
 use shared::fleet::Fleet;
-use spacetimedb::{table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table, Timestamp};
+use spacetimedb::{table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Timestamp};
 
 #[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -172,10 +172,4 @@ pub fn read_fleet(bytes: &[u8]) -> Result<Fleet, String> {
 }
 pub fn fleet_row(ctx: &ReducerContext, player: Identity) -> Result<FleetRow, String> {
     ctx.db.fleet().player().find(player).ok_or_else(|| "YOU HAVE NO FLEET".into())
-}
-
-/// For tests and tools that look at a whole table.
-#[cfg(test)]
-pub fn count<T: Table>(table: &T) -> u64 {
-    table.count()
 }
