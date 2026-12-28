@@ -75,10 +75,12 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
       for(let n=0;n<due;n++){
         const k=queue.get(step);queue.delete(step)
         if(k!==undefined){held=k;missed=0}else if(++missed>30)held=0
-        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>!!attack&&(i===4?step%150<20:i===2?step%400<200:i===0))]);step++
+        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>!!attack&&(i===4?step%150<20:i===2?attack!=='w6'&&step%400<200:i===0))]);step++
         for(const e of server.events)events[0].push({kind:e.kind,side:e.ship?.team??e.t,own:!!e.ship,jumping:false,place:{x:e.x,y:e.y}})
         server.events.length=0
         for(const s of server.ships){s.hp=s.cfg.hp;s.energy=s.cfg.bat}
+        // The autocannon only fires at a ship in range.
+        if(attack==='w6')Object.assign(server.ships[1],{x:server.ships[0].x+300,y:server.ships[0].y,vx:0,vy:0})
       }
       see(tick)
     }
@@ -119,11 +121,11 @@ for(const c of [
 ])results.push(await play({seconds:30,...c}))
 console.table(results)
 const shots=[]
-for(const weapon of ['w14','w1','w2','w11'])for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])shots.push(await play({name:weapon+' '+name,seconds:20,down,attack:weapon}))
+for(const weapon of ['w6','w14','w1','w2','w11'])for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])shots.push(await play({name:weapon+' '+name,seconds:20,down,attack:weapon}))
 console.table(shots)
 if(!process.env.MEASURE){
-  // A muzzle is up to 35 from the middle of its ship.
-  for(const r of shots){assert.ok(r.shots>5,r.name+': the enemy fires');assert.ok(r.farthest<70,r.name+': enemy shots start at the enemy ship');assert.ok(r.leap<40,r.name+': enemy shots fly without jumps')}
+  // A muzzle is up to 35 from the middle of its ship. Late news of a shot from close by leaves little time to show it.
+  for(const r of shots){assert.ok(r.shots>5,r.name+': the enemy fires');const near=r.name==='w6 far away';assert.ok(r.farthest<(near?120:70),r.name+': enemy shots start at the enemy ship');assert.ok(r.leap<(near?100:40),r.name+': enemy shots fly without jumps')}
   for(const r of results){
     assert.equal(r.refused,0,r.name+': no keys refused')
     assert.ok(r.pressed>5&&r.logged>100,r.name+': keys and news are in the log')
