@@ -9,6 +9,12 @@ publish.workspace = true
 name = "star-skirmishers"
 path = "src/main.rs"
 
+[features]
+# Times each step of a frame while the computer plays, see measure.rs.
+measure = []
+# Lets Bevy use several processor cores. Only for the desktop program.
+threads = ["bevy/multi_threaded"]
+
 [dependencies]
 shared.workspace = true
 serde.workspace = true
@@ -35,3 +41,5 @@ web-sys = { version = "0.3", features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 spacetimedb-sdk = "=2.19.0"
+# Hands the sounds to the speakers.
+cpal = "0.18.2"

@@ -77,6 +77,10 @@ mod web {
             INSPECT.replace(text());
         }
     }
+    #[cfg(feature = "measure")]
+    pub fn report(text: &str) {
+        let _ = js_sys::Reflect::set(&window(), &"MEASURED".into(), &text.into());
+    }
     #[wasm_bindgen]
     pub fn game_state() -> String {
         WATCHED.set(true);
@@ -147,6 +151,11 @@ mod desktop {
     pub fn show_touch(_on: bool) {}
     pub fn touched() -> Vec<(u8, bool)> {
         Vec::new()
+    }
+    #[cfg(feature = "measure")]
+    pub fn report(text: &str) {
+        save_file(&option("out").unwrap_or("measured.json".into()), text);
+        std::process::exit(0);
     }
     pub fn publish_state(_text: impl FnOnce() -> String) {}
 }

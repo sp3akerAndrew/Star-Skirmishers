@@ -2,6 +2,8 @@
 use crate::canvas::{projection, rgb, Canvas, Ink};
 use crate::draw::*;
 use crate::effects::{Burst, Effect, Particle};
+#[cfg(feature = "measure")]
+use crate::measure;
 use crate::modes::{Preferences, Setup};
 use crate::online::Online;
 use crate::platform::{self, random};
@@ -127,6 +129,8 @@ pub struct Ui {
     pub capture: Option<(usize, usize)>,
 
     pub online: Online,
+    #[cfg(feature = "measure")]
+    pub bench: crate::measure::Bench,
 }
 
 fn default_keys() -> [Vec<String>; 2] {
@@ -174,6 +178,8 @@ impl Ui {
             demo: None, particles: Vec::new(), bursts: Vec::new(), rumble: 0.0, camera: Camera { x: 0.0, y: 0.0, z: 1.0, fresh: true },
             hazards: Hazards::default(), extra_keys: spare_keys(&bindings), bindings, keys: HashSet::new(), pending: HashSet::new(),
             pressed: HashSet::new(), capture: None, online: Online::new(),
+            #[cfg(feature = "measure")]
+            bench: Default::default(),
         }
     }
 
@@ -256,6 +262,10 @@ impl Ui {
     }
     /// The keys of one pilot as bits.
     pub fn read_keys(&self, i: usize) -> Keys {
+        #[cfg(feature = "measure")]
+        if self.bench.online {
+            return self.bench.keys;
+        }
         let mut keys = 0;
         for (j, k) in self.bindings[i].iter().enumerate() {
             if self.held(k) || self.solo && self.held(&self.bindings[1][j]) || self.held(&format!("{i}touch{j}")) {
@@ -307,6 +317,10 @@ impl Ui {
         self.log_key(code, 0);
     }
     pub fn lost_focus(&mut self) {
+        #[cfg(feature = "measure")]
+        if self.bench.on {
+            return;
+        }
         self.keys.clear();
         self.pressed.clear();
         self.log_event(&["focus lost"]);
@@ -657,9 +671,17 @@ impl Ui {
             self.touch(key, down);
         }
         self.clock += sec;
+        #[cfg(feature = "measure")]
+        self.bench_frame();
         self.poll_online();
+        #[cfg(feature = "measure")]
+        measure::lap(measure::Step::Network);
         self.tick(sec);
+        #[cfg(feature = "measure")]
+        measure::lap(measure::Step::Effects);
         self.draw(sec);
+        #[cfg(feature = "measure")]
+        measure::lap(measure::Step::Picture);
         platform::publish_state(|| self.state().to_string());
     }
     /// What tests need to know. They cannot read it from the picture.
@@ -696,6 +718,8 @@ impl Ui {
         let mut lesson = None;
         while self.accum >= DT {
             let first = self.read_keys(0);
+            #[cfg(feature = "measure")]
+            let first = if self.bench.on { measure::lap(measure::Step::Effects); autopilot(&mut g, 0, 1) } else { first };
             let second = if self.solo { 0 } else { self.read_keys(1) };
             self.pending.clear();
             self.accum -= DT;
@@ -711,12 +735,24 @@ impl Ui {
                 }
                 _ => {
                     let second = if self.solo { autopilot(&mut g, 1, self.skill) } else { second };
+                    #[cfg(feature = "measure")]
+                    measure::lap(measure::Step::Pilot);
                     g.step(&[first, second]);
+                    #[cfg(feature = "measure")]
+                    measure::lap(measure::Step::Simulation);
                 }
             }
             let news = g.events.iter().map(|e| Effect::of(e, &g)).collect();
             g.events.clear();
             self.effects(news);
+            #[cfg(feature = "measure")]
+            if self.bench.on {
+                if self.bench_replace(&mut g) {
+                    continue;
+                }
+                self.game = Some(g);
+                return;
+            }
             if lesson.is_some() || g.done || !g.need.is_empty() {
                 break;
             }

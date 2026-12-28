@@ -11,62 +11,115 @@ pub struct Sound {
     pub on: bool,
     /// From 0 to 1.
     pub volume: f64,
-    #[cfg(target_arch = "wasm32")]
-    player: Option<web::Player>,
+    player: Option<Player>,
 }
 impl Sound {
     pub fn new() -> Sound {
         Sound {
             on: true,
             volume: 0.7,
-            #[cfg(target_arch = "wasm32")]
             player: None,
         }
     }
     /// Browsers only allow sound after the player has done something.
     pub fn unlock(&mut self) {
+        self.player = self.player.take().or_else(Player::new);
         #[cfg(target_arch = "wasm32")]
-        {
-            self.player = self.player.take().or_else(web::Player::new);
-            if let Some(p) = &self.player {
-                p.resume();
-            }
+        if let Some(p) = &self.player {
+            p.resume();
         }
     }
     /// A tone that slides from one pitch to another.
     pub fn tone(&self, from: f64, to: f64, seconds: f64, level: f64, wave: Wave) {
-        self.play(|_p, _volume| {
-            #[cfg(target_arch = "wasm32")]
-            let _ = _p.tone(from, to, seconds, level * _volume, wave);
-            #[cfg(not(target_arch = "wasm32"))]
-            let _ = (from, to, seconds, level, wave);
-        });
+        if let Some((p, volume)) = self.playing() {
+            let _ = p.tone(from, to, seconds, level * volume, wave);
+        }
     }
     pub fn beep(&self, from: f64, to: f64, seconds: f64, level: f64) {
         self.tone(from, to, seconds, level, Wave::Triangle);
     }
     /// Noise whose upper limit falls from one pitch to another.
     pub fn noise(&self, from: f64, seconds: f64, level: f64, delay: f64, to: f64) {
-        self.play(|_p, _volume| {
-            #[cfg(target_arch = "wasm32")]
-            let _ = _p.noise(from, seconds, level * _volume, delay, to);
-            #[cfg(not(target_arch = "wasm32"))]
-            let _ = (from, seconds, level, delay, to);
-        });
-    }
-    #[cfg(target_arch = "wasm32")]
-    fn play(&self, f: impl FnOnce(&web::Player, f64)) {
-        if let Some(p) = self.player.as_ref().filter(|_| self.on && self.volume > 0.0) {
-            f(p, self.volume);
+        if let Some((p, volume)) = self.playing() {
+            let _ = p.noise(from, seconds, level * volume, delay, to);
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn play(&self, f: impl FnOnce((), f64)) {
-        if self.on && self.volume > 0.0 {
-            f((), self.volume);
-        }
+    fn playing(&self) -> Option<(&Player, f64)> {
+        self.player.as_ref().filter(|_| self.on && self.volume > 0.0).map(|p| (p, self.volume))
     }
 }
+
+/// The desktop program mixes the sounds itself and hands them to the system.
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop {
+    use super::Wave;
+    use crate::mixer::Mixer;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    type Shared = Arc<Mutex<Mixer>>;
+
+    pub struct Player(Shared);
+    impl Player {
+        /// Opening the speakers can take a moment, so a thread does it and the game does not wait. The thread opens them
+        /// again when they stop working, for example because the headphones were unplugged.
+        pub fn new() -> Option<Player> {
+            let mixer = Shared::default();
+            let shared = mixer.clone();
+            let work = move || loop {
+                let (failed, failure) = channel();
+                if let Some(_stream) = open(&shared, failed) {
+                    let _ = failure.recv();
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                shared.lock().unwrap().clear();
+            };
+            std::thread::Builder::new().name("sound".into()).spawn(work).ok()?;
+            Some(Player(mixer))
+        }
+        pub fn tone(&self, from: f64, to: f64, seconds: f64, level: f64, wave: Wave) {
+            self.0.lock().unwrap().tone(from, to, seconds, level, wave);
+        }
+        pub fn noise(&self, from: f64, seconds: f64, level: f64, delay: f64, to: f64) {
+            self.0.lock().unwrap().noise(from, seconds, level, delay, to);
+        }
+    }
+
+    fn open(mixer: &Shared, failed: Sender<()>) -> Option<Stream> {
+        let device = cpal::default_host().default_output_device()?;
+        let format = device.default_output_config().ok()?;
+        match format.sample_format() {
+            SampleFormat::F32 => start::<f32>(&device, format.into(), mixer.clone(), failed),
+            SampleFormat::I16 => start::<i16>(&device, format.into(), mixer.clone(), failed),
+            SampleFormat::I32 => start::<i32>(&device, format.into(), mixer.clone(), failed),
+            _ => None,
+        }
+    }
+    fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: StreamConfig, mixer: Shared, failed: Sender<()>) -> Option<Stream> {
+        let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
+        let fill = move |out: &mut [T], _: &_| {
+            let mut mixer = mixer.lock().unwrap();
+            for frame in out.chunks_mut(channels) {
+                frame.fill(T::from_sample(mixer.next(rate)));
+            }
+        };
+        let error = move |e: cpal::Error| {
+            if !matches!(e.kind(), ErrorKind::DeviceChanged | ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
+                let _ = failed.send(());
+            }
+        };
+        let stream = device.build_output_stream(config, fill, error, None).ok()?;
+        stream.play().ok()?;
+        Some(stream)
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+use desktop::Player;
+#[cfg(target_arch = "wasm32")]
+use web::Player;
 
 #[cfg(target_arch = "wasm32")]
 mod web {

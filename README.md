@@ -45,7 +45,7 @@ In the client, `canvas.rs` is a small painter that turns rectangles, pictures an
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
 
-The desktop program is `cargo run -p client --profile web -j 4`. It has no sound yet. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
+The desktop program is `cargo run -p client --profile web -j 4`. It makes its own sounds with the formulas that browsers use, in `mixer.rs`. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
 
 ## Differences from the JavaScript version
 
@@ -56,15 +56,34 @@ The desktop program is `cargo run -p client --profile web -j 4`. It has no sound
 - Fights are saved and sent as compact bytes instead of JSON and lists of columns.
 - Some tables have clearer names: `match` is `room`, and `sim_state` is `checkpoint`. A player's losses are part of the snapshot.
 - The game is several files with a download of about 33 MB, instead of one HTML file. It cannot be opened from disk without a web server.
-- Each frame costs about 4 ms of processor time instead of 1 ms, nearly all of it inside Bevy. That still leaves plenty of room at 60 frames a second.
+- Drawing costs more processor time, and the rules cost less. See the next section.
+
+## Time for each frame
+
+Three whole fights between computer pilots, 60 frames a second at 1920x1080 on an 8-core Windows computer with a Vega 8. Milliseconds for each frame, on average:
+
+| Step | Desktop | Browser | JavaScript |
+| --- | --- | --- | --- |
+| Rules and pilots | 0.02 | 0.05 | 0.24 |
+| Building the picture, with effects | 0.58 | 0.94 | 1.27 |
+| Bevy's own bookkeeping | 0.51 | 1.22 | |
+| Uploading the picture | 1.01 | 1.20 | |
+| Handing it to the graphics card | 1.11 | 1.28 | |
+| The game in all | 3.2 | 4.7 | 1.5 |
+| Processor time of all processes, with the browser's own | 3.6 | 13.0 | 8.8 |
+
+The game's code in JavaScript only lists what to draw. The browser draws it afterwards, outside these steps, which only the last line shows. All Rust numbers come from the `web` profile. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make the browser version faster.
+
+To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`.
 
 ## Verify
 
 ```powershell
 cargo test -p shared
 cargo test -p module
+cargo test -p client --profile web
 cargo build -p parity --release --target wasm32-unknown-unknown
 node crates/parity/check.mjs
 ```
 
-The last command plays the same fights in both versions and compares every ship, shot and rock after each step. The first two commands need nothing but Rust.
+The last command plays the same fights in both versions and compares every ship, shot and rock after each step. The first three commands need nothing but Rust.

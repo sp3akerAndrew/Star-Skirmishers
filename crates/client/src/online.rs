@@ -11,6 +11,8 @@ use crate::draw::*;
 use crate::effects::{Effect, Wreck};
 use crate::module_bindings::{Ending, Phase};
 use crate::net::{Link, Mine, News, Request, Status};
+#[cfg(feature = "measure")]
+use crate::measure;
 use crate::platform;
 use serde_json::{json, Value};
 use shared::catalog::{spec, Item, Item::*};
@@ -893,6 +895,40 @@ impl Ui {
         }
     }
 
+    /// Takes the test through a match against a player that is a script. Returns true after the first skirmish.
+    #[cfg(feature = "measure")]
+    pub fn bench_online(&mut self) -> bool {
+        if self.online.busy {
+            return false;
+        }
+        match self.screen {
+            Screen::Home => self.open_online(),
+            Screen::Online if self.online.status == Status::Ready => {
+                self.online.entry = platform::option("code").unwrap_or_default();
+                self.join_code();
+            }
+            Screen::Choose => self.online_pick(),
+            Screen::Bay => {
+                let level = |slot| Edit::AddLevel { slot, item: W14 };
+                let edits = vec![Edit::BuyHull { slot: 0, hull: 0 }, level(0), level(0), Edit::BuyHull { slot: 1, hull: 0 }, level(1)];
+                self.ask(Request::SubmitFleet { edits: shared::encode(&edits), lead: 0 }, Ask::Wait(Screen::Bay));
+            }
+            Screen::Deploy => self.online_dispatch(),
+            Screen::Results | Screen::Over => return true,
+            _ => {}
+        }
+        false
+    }
+    /// The keys of the computer pilot, for the whole picture.
+    #[cfg(feature = "measure")]
+    fn bench_keys(&mut self, f: &mut Fight) {
+        if self.bench.on {
+            measure::lap(measure::Step::Simulation);
+            self.bench.keys = shared::cpu::autopilot(&mut f.sim, 0, 1);
+            measure::lap(measure::Step::Pilot);
+        }
+    }
+
     pub fn online_fight(&mut self, sec: f64) {
         if self.online.status != Status::Ready || self.online.fight.is_none() {
             return;
@@ -915,6 +951,8 @@ impl Ui {
             } else {
                 key_step(f.step, aim, row.step)
             };
+            #[cfg(feature = "measure")]
+            self.bench_keys(&mut f);
             f.mask = self.read_keys(0) & ((1 << ACTIONS) - 1);
             let mut step = f.step.unwrap_or(next);
             if step != next {
@@ -960,6 +998,8 @@ impl Ui {
         }
         self.online.fight = Some(f);
         self.show_fight(sec, effects);
+        #[cfg(feature = "measure")]
+        measure::lap(measure::Step::Simulation);
         if self.online.debug > 1 {
             if let (Some(f), Some(g)) = (&self.online.fight, &self.game) {
                 let (s, beams, slip) = (g.ship(0), g.lines.iter().filter(|l| l.owner == 0).count(), dist(f.slip[0].x, f.slip[0].y));

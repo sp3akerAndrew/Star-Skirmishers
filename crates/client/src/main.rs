@@ -5,6 +5,10 @@ mod bay;
 mod canvas;
 mod draw;
 mod effects;
+#[cfg(feature = "measure")]
+mod measure;
+#[cfg(not(target_arch = "wasm32"))]
+mod mixer;
 mod modes;
 #[allow(warnings)]
 mod module_bindings;
@@ -42,8 +46,11 @@ fn main() {
     let plugins = DefaultPlugins
         .set(WindowPlugin { primary_window: Some(window), ..default() })
         .set(RenderPlugin { render_creation: graphics.into(), ..default() });
-    App::new()
-        .add_plugins(plugins)
+    let mut app = App::new();
+    app.add_plugins(plugins);
+    #[cfg(feature = "measure")]
+    measure::install(&mut app);
+    app
         .insert_resource(ClearColor(Color::srgb_u8(1, 2, 8)))
         // An online fight goes on while another window is in front.
         .insert_resource(WinitSettings::continuous())
@@ -76,6 +83,8 @@ fn input(
     mut focus: MessageReader<WindowFocused>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
+    #[cfg(feature = "measure")]
+    measure::lap(measure::Step::BevyBefore);
     let size = Vec2::new(window.width(), window.height());
     let zoom = f64::from(ui.prefs.scale) / 100.0;
     if let Some(p) = window.cursor_position() {
@@ -102,6 +111,8 @@ fn input(
     if focus.read().any(|f| !f.focused) {
         ui.lost_focus();
     }
+    #[cfg(feature = "measure")]
+    measure::lap(measure::Step::Input);
 }
 
 fn picture(
@@ -124,4 +135,6 @@ fn picture(
         commands.entity(*window).insert(CursorIcon::from(if now.1 { SystemCursorIcon::Pointer } else { SystemCursorIcon::Default }));
     }
     *shown = now;
+    #[cfg(feature = "measure")]
+    measure::lap(measure::Step::Mesh);
 }

@@ -514,8 +514,12 @@ impl Canvas {
 }
 
 /// The mesh that shows the canvas.
+///
+/// The second mesh is one invisible triangle that never changes. Bevy keeps all meshes in shared buffers and throws a
+/// buffer away when its last mesh goes. Without this one, that would happen for every picture, which cost more than
+/// everything else together.
 #[derive(Resource)]
-pub struct Screen(Handle<Mesh>);
+pub struct Screen(Handle<Mesh>, #[allow(dead_code)] Handle<Mesh>);
 
 pub fn set_up(canvas: &Canvas, commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<ColorMaterial>, images: &mut Assets<Image>) {
     let mesh = meshes.add(canvas.mesh());
@@ -523,7 +527,9 @@ pub fn set_up(canvas: &Canvas, commands: &mut Commands, meshes: &mut Assets<Mesh
     commands.spawn((Mesh2d(mesh.clone()), MeshMaterial2d(materials.add(ColorMaterial { texture, ..default() })), NoFrustumCulling));
     // Blending like a browser's canvas needs a surface that WebGL offers only with more bits per color (`Hdr`).
     commands.spawn((Camera2d, CompositingSpace::Srgb, Hdr, Msaa::Off, projection(1.0)));
-    commands.insert_resource(Screen(mesh));
+    let mut keeper = Canvas { indices: vec![0, 0, 0], ..Canvas::new() };
+    (keeper.positions, keeper.uvs, keeper.colors) = (vec![[0.0; 3]], vec![[0.0; 2]], vec![[0.0; 4]]);
+    commands.insert_resource(Screen(mesh, meshes.add(keeper.mesh())));
 }
 /// Shows the whole canvas in a window of any shape. A zoom below 1 leaves a margin.
 pub fn projection(zoom: f64) -> Projection {
