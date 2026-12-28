@@ -1,10 +1,14 @@
-# Star Skirmishers 1.11
+# Star Skirmishers 1.11 in Rust
 
-A local space duel for one pilot against a CPU or two pilots sharing a keyboard. Build a fleet, choose the lead ship privately and fight up to five standard skirmishes. The first faction selection screen allows both sides to choose the same faction.
+The whole game rewritten in Rust: the client with [Bevy](https://bevy.org/), the server as a SpacetimeDB module, and one crate of rules that both use. It is a local copy for trying out. Nothing here publishes to Maincloud or to the web page. The JavaScript original is in `js/` for comparison.
 
 ## Play
 
-Open **Star_Skirmishers_1.11.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
+```powershell
+./scripts/play.ps1
+```
+
+This starts a SpacetimeDB server for this game alone, publishes the module to it, and opens the game at http://127.0.0.1:3180/. Open that address in a second window to play against yourself online. Each tab is a player of its own. If something is not built yet, it is built first, which takes about 20 minutes the first time and half a minute after changes to the client.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 
@@ -20,89 +24,45 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 - Hold Jump for 0.4 seconds to commit. The total escape takes five seconds. Turn opposite your drift and thrust to brake.
 - A yellow edge icon marks a nearby offscreen planet or moon. Orange warns of a projected collision within 2.5 seconds. Red means one second or less. The marker points toward the hazard. Look for the pilot label in local play.
 - Escape pauses combat or returns from Sandbox to refitting. The backtick key opens the Sandbox pause menu. M toggles effects.
-- Local plans, preferences and key bindings depend on browser storage. The game reads older plans when available in the same origin, previews changes and saves new plans separately. Browsers may isolate files opened from different locations. Keep the previous build and its data.
+- Plans, preferences and key bindings are kept by the browser for this address. Those from the JavaScript version's page do not appear here.
 
 ## Source
 
-`shell.html` supplies the canvas and touch controls. `build.mjs` inlines the PNG files in `art`, the modules in `src` and the online connection into one HTML file. Unused sprite indices are reserved to keep the 1.1 identifiers stable.
-
-| Module | Responsibility |
+| Crate | Responsibility |
 | --- | --- |
-| catalog, fleet | Four-level equipment definitions, factions, ship stats, draft transactions and fleet purchasing |
-| combat, cpu | Fixed 120 Hz simulation, wraparound, forecast, projectiles, replacements and CPU decisions |
-| draw, systems | Camera, pixel graphics, warning icons, status panels, effects and sound |
-| bay, modes, training, app | Design bay, plans, custom settings, deployments, Academy, controls and match state |
+| `crates/shared` | The rules: equipment, factions, fleets, the 120 Hz simulation, the computer pilot, and what a player may see of a fight. No Bevy and no SpacetimeDB |
+| `crates/module` | The SpacetimeDB 2.19 module: rooms, seats, fleets, fights and their timer |
+| `crates/client` | The game in Bevy 0.20, for the browser (WebAssembly and WebGL 2) and as a desktop program |
+| `crates/parity` | Lets the JavaScript rules check the Rust ones, step by step |
+| `crates/serve` | A tiny web server for `dist/`, open to this computer only |
 
-The optional `window.onSkirmishAftermath(seconds)` callback fires once on the first loss. This build leaves the music cue open for the composer.
+In the client, `canvas.rs` is a small painter that turns rectangles, pictures and text into one Bevy mesh for each frame. `draw.rs`, `effects.rs`, `bay.rs`, `modes.rs`, `training.rs` and `online.rs` draw with it like the original modules drew on their canvas. `net.rs` holds the connection.
+
+| Script | What it does |
+| --- | --- |
+| `play.ps1` | Everything below, as far as needed |
+| `build-web.ps1` | Builds the browser version into `dist/` |
+| `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
+| `publish.ps1` | Builds the module and publishes it to that server, always by its address |
+
+The desktop program is `cargo run -p client --profile web`. It has no sound yet. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
+
+## Differences from the JavaScript version
+
+- The rules give the same results to the last bit, including the random numbers and the sine and cosine.
+- The version of the rules is a number made from the source of `crates/shared` at every build. There is no file to commit.
+- Fights are saved and sent as compact bytes instead of JSON and lists of columns.
+- Some tables have clearer names: `match` is `room`, and `sim_state` is `checkpoint`. A player's losses are part of the snapshot.
+- The game is several files with a download of about 33 MB, instead of one HTML file. It cannot be opened from disk without a web server.
+- Each frame costs about 4 ms of processor time instead of 1 ms, nearly all of it inside Bevy. That still leaves plenty of room at 60 frames a second.
 
 ## Verify
 
-Run these commands from the project directory. The build needs `npm ci` once, and the last test uses one more package. It runs the built HTML with a Canvas implementation and simulated browser input, storage and audio.
-
-```sh
-node build.mjs
-node tests/rules.mjs
-node tests/gravity.mjs
-node tests/duels.mjs
-node tests/balance.mjs
-node tests/restore.mjs
-node tests/online.mjs
-node tests/lag.mjs
-npm install --no-save --package-lock=false @napi-rs/canvas@0.1.100
-node tests/flows.cjs
+```powershell
+cargo test -p shared
+cargo test -p module
+cargo build -p parity --release --target wasm32-unknown-unknown
+node crates/parity/check.mjs
 ```
 
-The text files under `tests` are recorded simulations. Sides use zero-based indices. For balance runs the specialist is the side opposite pairSide. These small seeded trials are regression checks and starting points for human playtests. Four-player games remain future work.
-
-## Online play (in development)
-
-`spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. The browser runs the same simulation ahead of the server, so your own ship and shots react at once, and corrects it with every update. Each player has one connection, without confirmed reads, so everything is shown as soon as it happens. The match menu can save a log of the last minutes: the keys pressed, the keys sent and the keys the server used. The log stays in the browser until a player saves it. The built game plays on the main server, the `star-skirmishers` database on SpacetimeDB Maincloud. Every change to the `multiplayer` branch is also published to https://sp3akerandrew.github.io/Star-Skirmishers/, so players only need that link. To try changes to the module on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
-
-```sh
-spacetime start
-```
-
-In a second terminal, publish the module and build the game for the local server. Then open the built HTML file in two browser windows and choose Online Duel in both.
-
-```sh
-npm ci --prefix spacetimedb
-spacetime publish star-skirmishers --server local --module-path spacetimedb
-npm ci
-SS_SERVER=ws://127.0.0.1:3000 npm run build
-```
-
-In PowerShell, run `$env:SS_SERVER='ws://127.0.0.1:3000'` first and then `npm run build`. `SS_DATABASE` sets another database name. A build without `SS_SERVER` uses the main server.
-
-### Finding bugs in online play
-
-Checks in the game and in the module look for things that must never happen, such as a key that stays held, a laser without a fire key or a battery above its limit. A failed check is logged and never stops the fight.
-
-In the game, choose Debug in the match menu. The choice is remembered.
-
-| Level | What it adds |
-|---|---|
-| Off | Keys, server updates and failed checks go into the key log |
-| On screen | Shows the delay, the age of the last update, your keys, the server's keys and the last failed check |
-| Full | Also puts every frame into the key log and writes events to the browser's console |
-
-The module writes to its own log. Each level includes the ones before it.
-
-| Level | What it logs |
-|---|---|
-| 0 | Failed checks, errors in a fight, stalls and missing keys. The same problem is logged at most every ten seconds, except stalls |
-| 1 | Also phases, results, destroyed ships, and players who leave, lose their connection or come back |
-| 2 | Also every change of the keys the server uses, with the step, and every batch of keys that was too late. The steps are the same as in the key log |
-
-The owner of the database reads the log and changes the level while the module runs. Set it back to 0 afterwards.
-
-```sh
-spacetime logs star-skirmishers -s maincloud -n 200
-spacetime sql star-skirmishers "INSERT INTO debug_setting (id, level) VALUES (0, 2)" -s maincloud
-spacetime sql star-skirmishers "DELETE FROM debug_setting" -s maincloud
-```
-
-The browser and the server must have the same rules. `node build.mjs` writes a version of the shared files (`catalog`, `fleet`, `combat` and `protocol`) to `src/version.mjs`, and the server refuses players whose version is another one. So after a change to these files, build, commit `src/version.mjs`, publish the module with `--server maincloud` while nobody is playing, and then merge. `node check-server.mjs` tells whether the main server has the same version. The web page is not published until it does.
-
-If a fight falls more than half a second behind, the server writes `FIGHT STALLED` to its log. `spacetime logs star-skirmishers --server maincloud` shows it.
-
-After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
+The last command plays the same fights in both versions and compares every ship, shot and rock after each step. The first two commands need nothing but Rust.
