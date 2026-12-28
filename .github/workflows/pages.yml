@@ -39,6 +39,7 @@ jobs:
           node tests/rules.mjs
           node tests/restore.mjs
           node tests/online.mjs
+          node tests/lag.mjs
       - run: npm run check
         working-directory: spacetimedb
       - run: npm test

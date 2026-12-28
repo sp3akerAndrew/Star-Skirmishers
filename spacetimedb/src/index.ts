@@ -131,7 +131,7 @@ export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }
 
 const LossInfo = t.row('LossInfo', { id: t.u64().primaryKey(), side: t.u8(), at: t.f32() });
 
-// The game reads this over a connection with confirmed reads, and shows a ship as destroyed only then.
+// Only for copies of the game from before it used a single connection. They read this over a second one with confirmed reads.
 export const myLosses = spacetimedb.view({ name: 'my_losses', public: true }, t.array(LossInfo), ctx => {
   const mine = ctx.db.seat.player.find(ctx.sender);
   return mine ? [...ctx.db.destroyed.matchId.filter(mine.matchId)].map(({ id, side, at }) => ({ id, side, at })) : [];

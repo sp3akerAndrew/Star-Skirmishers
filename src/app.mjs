@@ -72,6 +72,8 @@ function go(next){
   if(next==='launch'||next==='home'||next==='fight'&&state!=='pause'){bursts=[];rumble=0}
   if(next==='home'){if(mode==='online')closeOnline();mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
   state=next;targets=[];keys.clear();pendingKeys.clear();accum=0
+  // The online fight does not wait, so a key held since the countdown counts at once.
+  if(mode==='online'&&next==='fight')for(const code of pressed)keys.add(code)
   main.classList.toggle('live',state==='fight'&&solo)
 }
 
@@ -314,6 +316,7 @@ function pauseView(){
   button('CONTROLS',424,302,432,62,controls,paper,3)
   button('SOUND '+(soundOn?'ON':'OFF'),424,391,432,62,mute,paper,3)
   button('QUIT MATCH',424,480,432,62,()=>go('quit'),paper,3)
+  if(mode==='online')button('SAVE KEY LOG',424,556,432,40,saveJournal,paper,2)
   label('ESC  RESUME     TAB  CONTROLS     M  SOUND',640,608,dim,2)
 }
 
@@ -376,15 +379,20 @@ function keyAction(code){
   if(state==='fight'&&code==='Backquote'){pause();return}
   if(state==='fight'){keys.add(code);pendingKeys.add(code)}
 }
+// What is really held down. Unlike keys, a change of screen does not empty it.
+const pressed=new Set()
 window.onkeydown=e=>{
+  pressed.add(e.code)
+  if(!e.repeat)logKey(e.code,1)
+  else if(state==='fight'&&!keys.has(e.code))logKey(e.code,2)
   if(e.metaKey||e.code==='F11'||e.code==='F12')return
   if((e.ctrlKey||e.altKey)&&state!=='fight'&&!capture)return
   e.preventDefault()
   if(e.repeat)return
   unlock();keyAction(e.code)
 }
-window.onkeyup=e=>keys.delete(e.code)
-window.onblur=()=>{keys.clear();if(mode!=='online'&&['launch','fight'].includes(state))pause()}
+window.onkeyup=e=>{keys.delete(e.code);pressed.delete(e.code);logKey(e.code,0)}
+window.onblur=()=>{keys.clear();pressed.clear();logEvent('focus lost');if(mode!=='online'&&['launch','fight'].includes(state))pause()}
 
 function pointer(e){
   const b=cv.getBoundingClientRect()
