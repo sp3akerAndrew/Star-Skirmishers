@@ -19,6 +19,8 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
+use bevy::render::settings::{Backends, WgpuSettings};
+use bevy::render::RenderPlugin;
 use bevy::window::{CursorIcon, PresentMode, PrimaryWindow, SystemCursorIcon, WindowFocused, WindowResolution};
 use bevy::winit::WinitSettings;
 
@@ -32,8 +34,16 @@ fn main() {
         prevent_default_event_handling: true,
         ..default()
     };
+    let mut graphics = WgpuSettings::default();
+    // Some older Vulkan drivers show only a white window. WGPU_BACKEND still chooses another way to draw.
+    if cfg!(windows) && Backends::from_env().is_none() {
+        graphics.backends = Some(Backends::DX12);
+    }
+    let plugins = DefaultPlugins
+        .set(WindowPlugin { primary_window: Some(window), ..default() })
+        .set(RenderPlugin { render_creation: graphics.into(), ..default() });
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+        .add_plugins(plugins)
         .insert_resource(ClearColor(Color::srgb_u8(1, 2, 8)))
         // An online fight goes on while another window is in front.
         .insert_resource(WinitSettings::continuous())

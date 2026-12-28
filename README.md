@@ -45,12 +45,14 @@ In the client, `canvas.rs` is a small painter that turns rectangles, pictures an
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
 
-The desktop program is `cargo run -p client --profile web`. It has no sound yet. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
+The desktop program is `cargo run -p client --profile web -j 4`. It has no sound yet. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
 
 ## Differences from the JavaScript version
 
 - The rules give the same results to the last bit, including the random numbers and the sine and cosine.
 - The version of the rules is a number made from the source of `crates/shared` at every build. There is no file to commit.
+- On an 8-core Windows computer, with the server and the simulated players on the same machine, one server tick took about 0.9 ms instead of 1.8 ms. With one simple ship on each side, 48 matches at once kept (nearly) all 30 updates a second. The JavaScript module kept them with 16 matches, dropped to about 29 with 20, and to about 26 with 24.
+- The desktop program draws with DirectX 12 on Windows, because an older AMD Vulkan driver showed only a white window. `WGPU_BACKEND` chooses another one.
 - Fights are saved and sent as compact bytes instead of JSON and lists of columns.
 - Some tables have clearer names: `match` is `room`, and `sim_state` is `checkpoint`. A player's losses are part of the snapshot.
 - The game is several files with a download of about 33 MB, instead of one HTML file. It cannot be opened from disk without a web server.
