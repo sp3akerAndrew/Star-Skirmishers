@@ -2244,15 +2244,7 @@ name = "client"
 version = "1.11.0"
 dependencies = [
  "bevy",
- "cpal 0.18.2",
- "js-sys",
- "serde",
- "serde_json",
- "shared",
- "spacetimedb-sdk",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
+ "game",
 ]
 
 [[package]]
@@ -3443,6 +3435,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "game"
+version = "1.11.0"
+dependencies = [
+ "bytemuck",
+ "cpal 0.18.2",
+ "js-sys",
+ "log",
+ "png",
+ "serde",
+ "serde_json",
+ "shared",
+ "spacetimedb-sdk",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4179,7 +4189,6 @@ dependencies = [
  "byteorder-lite",
  "moxcms",
  "num-traits",
- "png",
 ]
 
 [[package]]
@@ -4688,6 +4697,18 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.5",
+]
+
+[[package]]
+name = "light"
+version = "1.11.0"
+dependencies = [
+ "bytemuck",
+ "game",
+ "js-sys",
+ "log",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

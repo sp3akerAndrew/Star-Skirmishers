@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/shared", "crates/parity", "crates/module", "crates/client", "crates/serve"]
+members = ["crates/shared", "crates/parity", "crates/module", "crates/game", "crates/client", "crates/light", "crates/serve"]
 
 [workspace.package]
 version = "1.11.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 shared = { path = "crates/shared" }
+game = { path = "crates/game" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
@@ -22,3 +23,8 @@ inherits = "release"
 lto = false
 codegen-units = 16
 strip = true
+
+# The browser version without Bevy is small enough for all optimizations.
+[profile.light]
+inherits = "release"
+strip = "debuginfo"

@@ -1,24 +1,9 @@
 //! Star Skirmishers in Bevy. Bevy provides the window, the input and the graphics card. The game draws every picture anew,
 //! like the original did on its canvas.
-mod app;
-mod bay;
-mod canvas;
-mod draw;
-mod effects;
 #[cfg(feature = "measure")]
 mod measure;
-#[cfg(not(target_arch = "wasm32"))]
-mod mixer;
-mod modes;
-#[allow(warnings)]
-mod module_bindings;
-mod net;
-mod online;
-mod platform;
-mod sound;
-mod training;
+mod show;
 
-use app::Ui;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::ButtonState;
@@ -27,6 +12,8 @@ use bevy::render::settings::{Backends, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::window::{CursorIcon, PresentMode, PrimaryWindow, SystemCursorIcon, WindowFocused, WindowResolution};
 use bevy::winit::WinitSettings;
+use game::app::Ui;
+use game::canvas::from_window;
 
 fn main() {
     let window = Window {
@@ -67,7 +54,7 @@ fn start(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    canvas::set_up(&ui.c, &mut commands, &mut meshes, &mut materials, &mut images);
+    show::set_up(&ui.c, &mut commands, &mut meshes, &mut materials, &mut images);
 }
 
 /// The name of a key as browsers write it, which is also how the bindings are saved.
@@ -84,11 +71,11 @@ fn input(
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
     #[cfg(feature = "measure")]
-    measure::lap(measure::Step::BevyBefore);
-    let size = Vec2::new(window.width(), window.height());
-    let zoom = f64::from(ui.prefs.scale) / 100.0;
+    game::measure::lap(game::measure::Step::BevyBefore);
+    let size = (window.width().into(), window.height().into());
+    let zoom = ui.zoom();
     if let Some(p) = window.cursor_position() {
-        ui.mouse = canvas::from_window(p, size, zoom);
+        ui.mouse = from_window((p.x.into(), p.y.into()), size, zoom);
     }
     for key in keys.read() {
         let name = code(key.key_code);
@@ -104,7 +91,7 @@ fn input(
     }
     for t in touches.read() {
         if t.phase == bevy::input::touch::TouchPhase::Started {
-            ui.mouse = canvas::from_window(t.position, size, zoom);
+            ui.mouse = from_window((t.position.x.into(), t.position.y.into()), size, zoom);
             ui.click();
         }
     }
@@ -112,29 +99,29 @@ fn input(
         ui.lost_focus();
     }
     #[cfg(feature = "measure")]
-    measure::lap(measure::Step::Input);
+    game::measure::lap(game::measure::Step::Input);
 }
 
 fn picture(
     mut ui: NonSendMut<Ui>,
     time: Res<Time<Real>>,
-    screen: Res<canvas::Screen>,
+    screen: Res<show::Screen>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut view: Single<&mut Projection, With<Camera2d>>,
     window: Single<Entity, With<PrimaryWindow>>,
     mut commands: Commands,
-    mut shown: Local<(i32, bool)>,
+    mut shown: Local<(f64, bool)>,
 ) {
     ui.frame(time.delta_secs_f64().min(0.1));
-    canvas::show(&ui.c, &screen, &mut meshes);
-    let now = (ui.prefs.scale as i32, ui.over_target());
+    show::show(&ui.c, &screen, &mut meshes);
+    let now = (ui.zoom(), ui.over_target());
     if now.0 != shown.0 {
-        **view = ui.view();
+        **view = show::projection(now.0);
     }
     if now.1 != shown.1 {
         commands.entity(*window).insert(CursorIcon::from(if now.1 { SystemCursorIcon::Pointer } else { SystemCursorIcon::Default }));
     }
     *shown = now;
     #[cfg(feature = "measure")]
-    measure::lap(measure::Step::Mesh);
+    game::measure::lap(game::measure::Step::Mesh);
 }

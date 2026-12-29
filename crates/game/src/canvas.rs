@@ -1,14 +1,6 @@
-//! A drawing surface of 1280 by 720 points on which later shapes cover earlier ones. All of it becomes one mesh with one
-//! texture, which Bevy draws in a single call.
-use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
-use bevy::camera::{CompositingSpace, Hdr, ScalingMode};
-use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
-use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+//! A drawing surface of 1280 by 720 points on which later shapes cover earlier ones. All of it becomes one list of triangles
+//! with one texture, which a client can draw in a single call.
 use std::f64::consts::TAU;
-use std::sync::OnceLock;
 
 pub const WIDTH: f64 = 1280.0;
 pub const HEIGHT: f64 = 720.0;
@@ -26,17 +18,9 @@ impl Ink {
     pub const fn fade(self, alpha: u8) -> Ink {
         Ink(self.0 & 0xffff_ff00 | alpha as u32)
     }
-    /// Bevy blends in the color space of the screen (`CompositingSpace::Srgb`), but takes linear colors.
-    fn linear(self, alpha: f32) -> [f32; 4] {
-        static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            std::array::from_fn(|i| {
-                let v = i as f32 / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            })
-        });
-        let [r, g, b, a] = self.0.to_be_bytes();
-        [table[r as usize], table[g as usize], table[b as usize], f32::from(a) / 255.0 * alpha]
+    fn parts(self, alpha: f32) -> [f32; 4] {
+        let [r, g, b, a] = self.0.to_be_bytes().map(|v| f32::from(v) / 255.0);
+        [r, g, b, a * alpha]
     }
     fn mix(self, to: Ink, t: f64) -> Ink {
         let (a, b) = (self.0.to_be_bytes(), to.0.to_be_bytes());
@@ -94,7 +78,8 @@ pub const WEAPONS: usize = 72;
 pub const MISSILE: usize = 74;
 const BLANK: usize = 80;
 const LETTERS: usize = 100;
-const ATLAS: usize = 1024;
+/// The width and height of the texture.
+pub const ATLAS: usize = 1024;
 
 const GLYPHS: [(char, u64); 55] = [
     ('A', 0x0e11111f111111), ('B', 0x1e11111e11111e), ('C', 0x0f10101010100f), ('D', 0x1e11111111111e), ('E', 0x1f10101e10101f),
@@ -123,10 +108,13 @@ struct Sheet {
 }
 impl Sheet {
     fn read(bytes: &[u8]) -> Sheet {
-        let formats = CompressedImageFormats::NONE;
-        let im = Image::from_buffer(bytes, ImageType::Extension("png"), formats, true, ImageSampler::Default, RenderAssetUsages::all())
-            .expect("the art is made of valid PNG files");
-        Sheet { w: im.width() as usize, h: im.height() as usize, data: im.data.expect("a picture has pixels") }
+        let mut png = png::Decoder::new(std::io::Cursor::new(bytes));
+        png.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+        let mut png = png.read_info().expect("the art is made of valid PNG files");
+        let mut data = vec![0; png.output_buffer_size().expect("the art is small")];
+        let info = png.next_frame(&mut data).expect("the art is made of valid PNG files");
+        assert_eq!(info.color_type, png::ColorType::Rgba, "the art has colors");
+        Sheet { w: info.width as usize, h: info.height as usize, data }
     }
     fn part(&self, [x, y, w, h]: [usize; 4]) -> Sheet {
         let rows = (y..y + h).flat_map(|row| &self.data[(row * self.w + x) * 4..][..w * 4]);
@@ -228,6 +216,19 @@ impl Vertex {
     }
 }
 
+/// A corner of a triangle, as small as it can be, because all of them go to the graphics card for every picture.
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub struct Point {
+    /// On the canvas, with y pointing down.
+    pub at: [f32; 2],
+    /// On the texture, in parts of `UV` for each pixel.
+    pub uv: [u16; 2],
+    /// Red, green, blue and opacity.
+    pub ink: [u8; 4],
+}
+pub const UV: u16 = 64;
+
 /// Where and how shapes are drawn at the moment. The matrix is a, b, c, d, e and f, as on a web canvas.
 #[derive(Clone, Copy)]
 struct Pose {
@@ -243,15 +244,19 @@ pub enum Align {
     Right,
 }
 
+/// The most corners that a circle has.
+const CORNERS: usize = 72;
+
 pub struct Canvas {
     pose: Pose,
     stack: Vec<Pose>,
-    positions: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    colors: Vec<[f32; 4]>,
-    indices: Vec<u32>,
+    pub points: Vec<Point>,
+    /// Three for each triangle.
+    pub indices: Vec<u32>,
     atlas: Atlas,
     letters: [Option<u8>; 128],
+    /// The sine and cosine of the corners of a circle, for each number of corners.
+    circles: Vec<Vec<(f64, f64)>>,
 }
 impl Canvas {
     pub fn new() -> Canvas {
@@ -260,21 +265,16 @@ impl Canvas {
             letters[*c as usize] = Some(i as u8);
         }
         Canvas {
-            pose: Pose { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], alpha: 1.0, clip: None }, stack: Vec::new(), positions: Vec::new(), uvs: Vec::new(),
-            colors: Vec::new(), indices: Vec::new(), atlas: Atlas::build(), letters,
+            pose: Pose { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], alpha: 1.0, clip: None }, stack: Vec::new(), points: Vec::new(),
+            indices: Vec::new(), atlas: Atlas::build(), letters,
+            circles: (0..=CORNERS).map(|n| (0..n).map(|i| (TAU * i as f64 / n as f64).sin_cos()).collect()).collect(),
         }
     }
     pub fn clear(&mut self) {
         self.stack.clear();
         self.pose = Pose { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], alpha: 1.0, clip: None };
-        self.positions.clear();
-        self.uvs.clear();
-        self.colors.clear();
+        self.points.clear();
         self.indices.clear();
-    }
-    #[cfg(test)]
-    pub fn shapes(&self) -> usize {
-        self.indices.len()
     }
 
     pub fn save(&mut self) {
@@ -314,13 +314,21 @@ impl Canvas {
     }
 
     fn push(&mut self, v: Vertex) {
-        self.positions.push([(v.x - WIDTH / 2.0) as f32, (HEIGHT / 2.0 - v.y) as f32, 0.0]);
-        self.uvs.push([(v.u / ATLAS as f64) as f32, (v.v / ATLAS as f64) as f32]);
-        self.colors.push(v.c);
+        let uv = [v.u, v.v].map(|k| (k * f64::from(UV) + 0.5) as u16);
+        self.points.push(Point { at: [v.x as f32, v.y as f32], uv, ink: v.c.map(|k| (k * 255.0 + 0.5) as u8) });
+    }
+    /// If nothing between these places can be cut off.
+    fn unclipped(&self, [l, t, r, b]: [f64; 4]) -> bool {
+        self.pose.clip.is_none_or(|c| l >= c[0] && t >= c[1] && r <= c[2] && b <= c[3])
+    }
+    /// The two triangles of four corners that lie next to each other in this order.
+    fn quad(&mut self, corners: [u32; 4]) {
+        let [a, b, c, d] = corners;
+        self.indices.extend([a, b, c, a, c, d]);
     }
     /// A convex shape in screen points.
     fn shape(&mut self, corners: &[Vertex]) {
-        let first = self.positions.len() as u32;
+        let first = self.points.len() as u32;
         let mut n = corners.len() as u32;
         let inside = |v: &Vertex, [l, t, r, b]: [f64; 4]| v.x >= l && v.x <= r && v.y >= t && v.y <= b;
         match self.pose.clip {
@@ -363,7 +371,7 @@ impl Canvas {
     }
     /// A part of a picture, stretched over a rectangle.
     fn stamp(&mut self, r: Region, [x, y, w, h]: [f64; 4], ink: Ink) {
-        let c = ink.linear(self.pose.alpha);
+        let c = ink.parts(self.pose.alpha);
         if c[3] <= 0.0 {
             return;
         }
@@ -401,12 +409,25 @@ impl Canvas {
         let at = |i: usize, j: usize| {
             let (px, py) = (x + w * i as f64 / n, y + h * j as f64 / n);
             let (sx, sy) = self.place(px, py);
-            Vertex { x: sx, y: sy, u, v, c: ink(px, py).linear(alpha) }
+            Vertex { x: sx, y: sy, u, v, c: ink(px, py).parts(alpha) }
         };
         let grid: Vec<Vertex> = (0..=cells).flat_map(|j| (0..=cells).map(move |i| (i, j))).map(|(i, j)| at(i, j)).collect();
+        let ends = [grid[0], grid[cells], grid[grid.len() - 1], grid[grid.len() - 1 - cells]];
+        let side = |pick: fn(f64, f64) -> f64, of: fn(&Vertex) -> f64| ends.iter().map(of).reduce(pick).unwrap_or(0.0);
+        let whole = self.unclipped([side(f64::min, |v| v.x), side(f64::min, |v| v.y), side(f64::max, |v| v.x), side(f64::max, |v| v.y)]);
+        let first = self.points.len() as u32;
+        if whole {
+            // Neighbors share their corners.
+            grid.iter().for_each(|v| self.push(*v));
+        }
         for j in 0..cells {
             for i in 0..cells {
                 let k = j * (cells + 1) + i;
+                if whole {
+                    let (k, next) = (first + k as u32, cells as u32 + 1);
+                    self.quad([k, k + 1, k + next + 1, k + next]);
+                    continue;
+                }
                 self.shape(&[grid[k], grid[k + 1], grid[k + cells + 2], grid[k + cells + 1]]);
             }
         }
@@ -414,23 +435,44 @@ impl Canvas {
 
     /// Rings of points around a center, each with its radius and opacity.
     fn rings(&mut self, x: f64, y: f64, rings: &[(f64, f32)], ink: Ink) {
-        let c = ink.linear(self.pose.alpha);
+        let c = ink.parts(self.pose.alpha);
         let ((u, v), (cx, cy), unit) = (self.blank(), self.place(x, y), self.unit());
         let largest = rings.iter().map(|r| r.0).fold(0.0, f64::max) * unit;
-        let n = ((largest * 1.6) as usize).clamp(10, 72);
+        let n = ((largest * 1.6) as usize).clamp(10, CORNERS);
+        let circle = std::mem::take(&mut self.circles[n]);
         let at = |(r, a): (f64, f32), i: usize| {
-            let (s, k) = (TAU * i as f64 / n as f64).sin_cos();
+            let (s, k) = circle[i % n];
             Vertex { x: cx + k * r * unit, y: cy + s * r * unit, u, v, c: [c[0], c[1], c[2], c[3] * a] }
         };
-        for pair in rings.windows(2) {
-            for i in 0..n {
-                if pair[0].0 <= 0.0 {
-                    self.shape(&[at(pair[0], i), at(pair[1], i), at(pair[1], i + 1)]);
-                } else {
-                    self.shape(&[at(pair[0], i), at(pair[1], i), at(pair[1], i + 1), at(pair[0], i + 1)]);
+        if self.unclipped([cx - largest, cy - largest, cx + largest, cy + largest]) {
+            // Neighbors share their corners.
+            let (first, n) = (self.points.len() as u32, n as u32);
+            for ring in rings {
+                (0..n as usize).for_each(|i| self.push(at(*ring, i)));
+            }
+            for (j, pair) in (0..).zip(rings.windows(2)) {
+                let inner = first + j * n;
+                for i in 0..n {
+                    let next = (i + 1) % n;
+                    if pair[0].0 <= 0.0 {
+                        self.indices.extend([inner + i, inner + n + i, inner + n + next]);
+                    } else {
+                        self.quad([inner + i, inner + n + i, inner + n + next, inner + next]);
+                    }
+                }
+            }
+        } else {
+            for pair in rings.windows(2) {
+                for i in 0..n {
+                    if pair[0].0 <= 0.0 {
+                        self.shape(&[at(pair[0], i), at(pair[1], i), at(pair[1], i + 1)]);
+                    } else {
+                        self.shape(&[at(pair[0], i), at(pair[1], i), at(pair[1], i + 1), at(pair[0], i + 1)]);
+                    }
                 }
             }
         }
+        self.circles[n] = circle;
     }
     pub fn disc(&mut self, x: f64, y: f64, r: f64, ink: Ink) {
         // The outermost half point fades out, for a smooth edge.
@@ -496,54 +538,19 @@ impl Canvas {
         self.title(text, x, y, [ink; 7], size, Align::Center, 0.0, 1.0);
     }
 
-    fn mesh(&self) -> Mesh {
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions.clone());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs.clone());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors.clone());
-        mesh.insert_indices(Indices::U32(self.indices.clone()));
-        mesh
-    }
-    fn texture(&self) -> Image {
-        let size = Extent3d { width: ATLAS as u32, height: ATLAS as u32, depth_or_array_layers: 1 };
-        let format = TextureFormat::Rgba8UnormSrgb;
-        let mut im = Image::new(size, TextureDimension::D2, self.atlas.data.clone(), format, RenderAssetUsages::RENDER_WORLD);
-        im.sampler = ImageSampler::nearest();
-        im
+    /// The pixels of the texture, with four bytes each.
+    pub fn texture(&self) -> &[u8] {
+        &self.atlas.data
     }
 }
 
-/// The mesh that shows the canvas.
-///
-/// The second mesh is one invisible triangle that never changes. Bevy keeps all meshes in shared buffers and throws a
-/// buffer away when its last mesh goes. Without this one, that would happen for every picture, which cost more than
-/// everything else together.
-#[derive(Resource)]
-pub struct Screen(Handle<Mesh>, #[allow(dead_code)] Handle<Mesh>);
-
-pub fn set_up(canvas: &Canvas, commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<ColorMaterial>, images: &mut Assets<Image>) {
-    let mesh = meshes.add(canvas.mesh());
-    let texture = Some(images.add(canvas.texture()));
-    commands.spawn((Mesh2d(mesh.clone()), MeshMaterial2d(materials.add(ColorMaterial { texture, ..default() })), NoFrustumCulling));
-    // Blending like a browser's canvas needs a surface that WebGL offers only with more bits per color (`Hdr`).
-    commands.spawn((Camera2d, CompositingSpace::Srgb, Hdr, Msaa::Off, projection(1.0)));
-    let mut keeper = Canvas { indices: vec![0, 0, 0], ..Canvas::new() };
-    (keeper.positions, keeper.uvs, keeper.colors) = (vec![[0.0; 3]], vec![[0.0; 2]], vec![[0.0; 4]]);
-    commands.insert_resource(Screen(mesh, meshes.add(keeper.mesh())));
-}
-/// Shows the whole canvas in a window of any shape. A zoom below 1 leaves a margin.
-pub fn projection(zoom: f64) -> Projection {
-    let scaling_mode = ScalingMode::AutoMin { min_width: (WIDTH / zoom) as f32, min_height: (HEIGHT / zoom) as f32 };
-    Projection::Orthographic(OrthographicProjection { scaling_mode, ..OrthographicProjection::default_2d() })
-}
-pub fn show(canvas: &Canvas, screen: &Screen, meshes: &mut Assets<Mesh>) {
-    // An empty mesh cannot be drawn, but every screen has a background.
-    if !canvas.indices.is_empty() {
-        let _ = meshes.insert(&screen.0, canvas.mesh());
-    }
+/// How many points of the canvas one pixel of a window covers. All of the canvas shows in a window of any shape, and a zoom
+/// below 1 leaves a margin.
+pub fn points_per_pixel(window: (f64, f64), zoom: f64) -> f64 {
+    (WIDTH / window.0).max(HEIGHT / window.1) / zoom
 }
 /// The place on the canvas under a place in the window.
-pub fn from_window(p: Vec2, window: Vec2, zoom: f64) -> (f64, f64) {
-    let k = (WIDTH / f64::from(window.x)).max(HEIGHT / f64::from(window.y)) / zoom;
-    (f64::from(p.x - window.x / 2.0) * k + WIDTH / 2.0, f64::from(p.y - window.y / 2.0) * k + HEIGHT / 2.0)
+pub fn from_window(p: (f64, f64), window: (f64, f64), zoom: f64) -> (f64, f64) {
+    let k = points_per_pixel(window, zoom);
+    ((p.0 - window.0 / 2.0) * k + WIDTH / 2.0, (p.1 - window.1 / 2.0) * k + HEIGHT / 2.0)
 }

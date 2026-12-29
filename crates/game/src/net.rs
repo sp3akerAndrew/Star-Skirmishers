@@ -187,7 +187,7 @@ impl<T: Send + 'static> Link<T> {
                 Request::NextSkirmish => r.next_skirmish_then(reply),
             };
             if let Err(e) = sent {
-                bevy::log::debug!("a request was not sent: {e}");
+                log::debug!("a request was not sent: {e}");
             }
         });
     }

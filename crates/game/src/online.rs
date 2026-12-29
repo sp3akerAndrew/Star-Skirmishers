@@ -368,7 +368,7 @@ impl Ui {
         if self.logging() {
             note(&mut self.online.journal.events, json!(event));
             if self.online.debug > 1 {
-                bevy::log::info!("online: {}", event.join(", "));
+                log::info!("online: {}", event.join(", "));
             }
         }
     }
@@ -383,7 +383,7 @@ impl Ui {
         self.online.failed = Some((now, rule));
         let details = details();
         self.log_event(&["CHECK FAILED", rule, &details]);
-        bevy::log::warn!("check failed: {rule} ({details})");
+        log::warn!("check failed: {rule} ({details})");
     }
     pub fn save_journal(&mut self) {
         let (o, j) = (&self.online, &self.online.journal);

@@ -1,5 +1,5 @@
 //! The state of the client, the keys, the clock, and the order of the screens.
-use crate::canvas::{projection, rgb, Canvas, Ink};
+use crate::canvas::{rgb, Canvas, Ink};
 use crate::draw::*;
 use crate::effects::{Burst, Effect, Particle};
 #[cfg(feature = "measure")]
@@ -1077,8 +1077,9 @@ impl Ui {
         self.label(menu, 640.0, 583.0, DIM, 2.0);
     }
 
-    pub fn view(&self) -> bevy::prelude::Projection {
-        projection(f64::from(self.prefs.scale) / 100.0)
+    /// How large the player wants the canvas in the window.
+    pub fn zoom(&self) -> f64 {
+        f64::from(self.prefs.scale) / 100.0
     }
 }
 

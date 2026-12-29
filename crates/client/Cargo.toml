@@ -1,4 +1,4 @@
-# The game that players see: Bevy, compiled to WebAssembly for the browser or to a desktop program.
+# The game that players see: Bevy, for the browser as WebAssembly or as a desktop program.
 [package]
 name = "client"
 version.workspace = true
@@ -10,36 +10,18 @@ name = "star-skirmishers"
 path = "src/main.rs"
 
 [features]
-# Times each step of a frame while the computer plays, see measure.rs.
-measure = []
+# Times each step of a frame while the computer plays, see crates/game/src/measure.rs.
+measure = ["game/measure"]
 # Lets Bevy use several processor cores. Only for the desktop program.
 threads = ["bevy/multi_threaded"]
 
 [dependencies]
-shared.workspace = true
-serde.workspace = true
-serde_json = "1"
+game.workspace = true
 # Only the parts that a 2D game needs, which keeps the download small.
 bevy = { version = "0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_log", "bevy_winit", "bevy_window", "bevy_render", "bevy_core_pipeline",
-    "bevy_sprite_render", "bevy_image", "png", "keyboard", "mouse", "touch",
+    "bevy_sprite_render", "bevy_image", "keyboard", "mouse", "touch",
 ] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgl2"] }
-spacetimedb-sdk = { version = "=2.19.0", features = ["browser"] }
-# The same version as the wasm-bindgen program in tools/bin.
-wasm-bindgen = "=0.2.131"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-    "Window", "Document", "Element", "HtmlElement", "HtmlAnchorElement", "Storage", "Performance", "Location", "Blob", "BlobPropertyBag",
-    "Url", "UrlSearchParams", "DomTokenList", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioParam", "AudioNode",
-    "AudioDestinationNode", "AudioScheduledSourceNode", "OscillatorNode", "OscillatorType", "GainNode", "AudioBuffer",
-    "AudioBufferSourceNode", "BiquadFilterNode", "BiquadFilterType",
-] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-spacetimedb-sdk = "=2.19.0"
-# Hands the sounds to the speakers.
-cpal = "0.18.2"

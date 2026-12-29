@@ -1,6 +1,6 @@
 # Star Skirmishers 1.11 in Rust
 
-The whole game rewritten in Rust: the client with [Bevy](https://bevy.org/), the server as a SpacetimeDB module, and one crate of rules that both use. It is a local copy for trying out. Nothing here publishes to Maincloud or to the web page. The JavaScript original is in `js/` for comparison.
+The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. It is a local copy for trying out. Nothing here publishes to Maincloud or to the web page. The JavaScript original is in `js/` for comparison.
 
 ## Play
 
@@ -8,7 +8,7 @@ The whole game rewritten in Rust: the client with [Bevy](https://bevy.org/), the
 ./scripts/play.ps1
 ```
 
-This starts a SpacetimeDB server for this game alone, publishes the module to it, and opens the game at http://127.0.0.1:3180/. Open that address in a second window to play against yourself online. Each tab is a player of its own. If something is not built yet, it is built first, which takes about 20 minutes the first time and half a minute after changes to the client.
+This starts a SpacetimeDB server for this game alone, publishes the module to it, and opens the game at http://127.0.0.1:3180/. Open that address in a second window to play against yourself online. Each tab is a player of its own. The version without Bevy is at http://127.0.0.1:3180/light.html, and both can play each other. If something is not built yet, it is built first, which takes about 20 minutes the first time and half a minute after changes to the client.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 
@@ -32,16 +32,18 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 | --- | --- |
 | `crates/shared` | The rules: equipment, factions, fleets, the 120 Hz simulation, the computer pilot, and what a player may see of a fight. No Bevy and no SpacetimeDB |
 | `crates/module` | The SpacetimeDB 2.19 module: rooms, seats, fleets, fights and their timer |
-| `crates/client` | The game in Bevy 0.20, for the browser (WebAssembly and WebGL 2) and as a desktop program |
+| `crates/game` | Everything that both clients share: screens, drawing into a list of triangles, keys, sound and the connection |
+| `crates/client` | Shows the game with Bevy 0.20, in the browser (WebAssembly and WebGL 2) and as a desktop program |
+| `crates/light` | Shows the game without Bevy, in the browser only: the page, the input and WebGL 2 through `web-sys` |
 | `crates/parity` | Lets the JavaScript rules check the Rust ones, step by step |
 | `crates/serve` | A tiny web server for `dist/`, open to this computer only |
 
-In the client, `canvas.rs` is a small painter that turns rectangles, pictures and text into one Bevy mesh for each frame. `draw.rs`, `effects.rs`, `bay.rs`, `modes.rs`, `training.rs` and `online.rs` draw with it like the original modules drew on their canvas. `net.rs` holds the connection.
+In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures and text into one list of triangles for each frame. `draw.rs`, `effects.rs`, `bay.rs`, `modes.rs`, `training.rs` and `online.rs` draw with it like the original modules drew on their canvas. `net.rs` holds the connection. In `crates/client`, `show.rs` makes a Bevy mesh from the triangles. In `crates/light`, `gpu.rs` hands them to WebGL as they are, in one call.
 
 | Script | What it does |
 | --- | --- |
 | `play.ps1` | Everything below, as far as needed |
-| `build-web.ps1` | Builds the browser version into `dist/` |
+| `build-web.ps1` | Builds both browser versions into `dist/`, or with `-Light` only the one without Bevy |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
 
@@ -55,24 +57,32 @@ The desktop program is `cargo run -p client --profile web -j 4`. It makes its ow
 - The desktop program draws with DirectX 12 on Windows, because an older AMD Vulkan driver showed only a white window. `WGPU_BACKEND` chooses another one.
 - Fights are saved and sent as compact bytes instead of JSON and lists of columns.
 - Some tables have clearer names: `match` is `room`, and `sim_state` is `checkpoint`. A player's losses are part of the snapshot.
-- The game is several files with a download of about 33 MB, instead of one HTML file. It cannot be opened from disk without a web server.
-- Drawing costs more processor time, and the rules cost less. See the next section.
+- The game is several files instead of one HTML file, about 34 MB with Bevy and 2.8 MB without. It cannot be opened from disk without a web server.
+- The rules cost less processor time. Drawing costs more with Bevy and less without it. See the next section.
 
 ## Time for each frame
 
 Three whole fights between computer pilots, 60 frames a second at 1920x1080 on an 8-core Windows computer with a Vega 8. Milliseconds for each frame, on average:
 
-| Step | Desktop | Browser | JavaScript |
-| --- | --- | --- | --- |
-| Rules and pilots | 0.02 | 0.05 | 0.24 |
-| Building the picture, with effects | 0.58 | 0.94 | 1.27 |
-| Bevy's own bookkeeping | 0.51 | 1.22 | |
-| Uploading the picture | 1.01 | 1.20 | |
-| Handing it to the graphics card | 1.11 | 1.28 | |
-| The game in all | 3.2 | 4.7 | 1.5 |
-| Processor time of all processes, with the browser's own | 3.6 | 13.0 | 8.8 |
+| Step | Bevy, desktop | Bevy, browser | Without Bevy, browser | JavaScript |
+| --- | --- | --- | --- | --- |
+| Rules and pilots | 0.02 | 0.05 | 0.04 | 0.24 |
+| Building the picture, with effects | 0.52 | 0.90 | 0.87 | 1.33 |
+| Bevy's own bookkeeping | 0.49 | 1.20 | | |
+| Uploading the picture | 1.01 | 1.18 | 0.06 | |
+| Handing it to the graphics card | 1.14 | 1.28 | 0.03 | |
+| The game in all | 3.2 | 4.6 | 1.0 | 1.6 |
+| Processor time of all processes, with the browser's own | 3.6 | 12.8 | 5.4 | 8.9 |
 
-The game's code in JavaScript only lists what to draw. The browser draws it afterwards, outside these steps, which only the last line shows. All Rust numbers come from the `web` profile. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make the browser version faster.
+One online fight on a random map gave 3.6, 1.2 and 1.5 for the game in the browser, and 14.7, 7.9 and 10.5 for all processes.
+
+| | Bevy, browser | Without Bevy, browser | JavaScript |
+| --- | --- | --- | --- |
+| Download, as `serve` sends it | 33.6 MB | 2.8 MB | 0.8 MB |
+| Until the menu shows, from this computer | 2.0 s | 0.9 s | 0.8 s |
+| The same at 50 Mbit/s | 7.0 s | 0.9 s | 0.9 s |
+
+The game's code in JavaScript only lists what to draw. The browser draws it afterwards, outside these steps, which only the last line of the first table shows. Bevy's numbers come from the `web` profile. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make its browser version faster. The version without Bevy uses the `light` profile.
 
 To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`.
 
@@ -81,7 +91,7 @@ To measure again, build with `--features measure` and start with `--bench=local 
 ```powershell
 cargo test -p shared
 cargo test -p module
-cargo test -p client --profile web
+cargo test -p game --profile web
 cargo build -p parity --release --target wasm32-unknown-unknown
 node crates/parity/check.mjs
 ```
