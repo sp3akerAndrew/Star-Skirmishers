@@ -39,6 +39,12 @@ export const Connection = __t.object("Connection", {
 });
 export type Connection = __Infer<typeof Connection>;
 
+export const DebugSetting = __t.object("DebugSetting", {
+  id: __t.u8(),
+  level: __t.u8(),
+});
+export type DebugSetting = __Infer<typeof DebugSetting>;
+
 export const Destroyed = __t.object("Destroyed", {
   id: __t.u64(),
   matchId: __t.u64(),
@@ -422,6 +428,8 @@ export const Snapshot = __t.object("Snapshot", {
   get events() {
     return __t.array(SightEvent);
   },
+  foeSteerDir: __t.i8(),
+  foeSteerTime: __t.f32(),
 });
 export type Snapshot = __Infer<typeof Snapshot>;
 

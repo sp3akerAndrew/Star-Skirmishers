@@ -12,7 +12,7 @@ import { autopilot } from '../../src/cpu.mjs';
 const player = (name: string, connection: bigint) =>
   TestAuth.fromJwtPayload(JSON.stringify({ iss: 'test', sub: name }), new ConnectionId(connection));
 const ann = player('ann', 1n), bob = player('bob', 2n), pilots = [ann, bob];
-const JUMP = 1 << 9, THRUST = 1, LEFT = 1 << 1, WEAPON = 1 << 3, ABILITY = 1 << 7;
+const JUMP = 1 << 9, THRUST = 1, LEFT = 1 << 1, RIGHT = 1 << 2, WEAPON = 1 << 3, ABILITY = 1 << 7;
 
 let test: ReturnType<typeof createModuleTestHarness<typeof spacetimedb.schemaType>>;
 const call = (p: TestAuth, reducer: any, args: object = {}) => test.withReducerTx(p, (ctx: any) => reducer(ctx, args));
@@ -287,13 +287,29 @@ it('shows the stage of enemy damage, but not the HP behind it', () => {
   }
 });
 
+it('tells which way the enemy turns, and for how long', () => {
+  begin();
+  steps(4);
+  expect(sight(bob).foeSteerDir).toBe(0);
+  for (const [key, direction] of [[RIGHT, 1], [LEFT, -1]] as const) {
+    hold(ann, key, 8);
+    steps(8);
+    const { foeSteerDir, foeSteerTime } = sight(bob), { me } = sight(ann);
+    expect(foeSteerDir).toBe(direction);
+    expect(foeSteerTime).toBeGreaterThan(0);
+    expect([foeSteerDir, foeSteerTime]).toEqual([me.steerDir, me.steerTime]);
+  }
+});
+
 it('hides a cloaked ship except while it flickers, or always at level four', () => {
   begin(ship(0, 0, 'w1', 'a1'));
   hold(ann, ABILITY, 4);
   steps(4);
+  hold(ann, LEFT, 180);
   const seen = new Set<string>();
   for (let i = 0; i < 40; i++) {
-    const { foe, events } = sight(bob);
+    const { foe, events, foeSteerDir, foeSteerTime } = sight(bob);
+    expect([foeSteerDir, foeSteerTime]).toEqual([0, 0]);
     seen.add(foe.tag);
     if (foe.tag === 'flicker') expect(Object.keys(foe.value).sort()).toEqual(['angle', 'hull', 'x', 'y']);
     if (foe.tag !== 'visible') for (const e of events) if (e.side === 0) expect(e.place).toBeUndefined();
