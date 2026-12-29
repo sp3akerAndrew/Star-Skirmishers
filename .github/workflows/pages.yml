@@ -48,6 +48,17 @@ jobs:
       - run: |
           mkdir site
           cp Star_Skirmishers_1.11.html site/index.html
+      # The browser Rust client is already built. If the rust-page branch exists, its files are served under /rust/.
+      - run: |
+          found=0
+          git ls-remote --exit-code origin refs/heads/rust-page || found=$?
+          if [ $found = 0 ]; then
+            git fetch --depth 1 origin refs/heads/rust-page
+            mkdir site/rust
+            git archive FETCH_HEAD | tar x -C site/rust
+          elif [ $found != 2 ]; then
+            exit $found
+          fi
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
