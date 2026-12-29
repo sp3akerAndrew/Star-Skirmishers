@@ -52,6 +52,10 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 
 The desktop program is `cargo run -p client --profile web -j 4`. It makes its own sounds with the formulas that browsers use, in `mixer.rs`. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
 
+## When keys seem late
+
+Add `?speed` to the address of the browser client. A box then shows the graphics card, the time between two pictures and the time from a key press to its picture. If the card is called SwiftShader or Microsoft Basic Render Driver, the browser draws without a graphics card, and WebGL is slow. The client then goes down to 1280x720 by itself, which helps only partly.
+
 ## Publishing
 
 Only do this while nobody plays. Clients with other rules than the server are refused, so publish the server and the page one right after the other.

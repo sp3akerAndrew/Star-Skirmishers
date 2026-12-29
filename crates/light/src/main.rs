@@ -3,7 +3,7 @@
 mod gpu;
 
 use game::app::{Screen, Ui};
-use game::canvas::from_window;
+use game::canvas::{from_window, WIDTH};
 use gpu::Gpu;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,9 +41,29 @@ fn on<E: JsCast + 'static>(target: &web_sys::EventTarget, kind: &str, act: impl 
     target.add_event_listener_with_callback(kind, call.into_js_value().unchecked_ref())
 }
 
-/// Gives the canvas as many pixels as the screen has in its place.
-fn fit(window: &Window, target: &HtmlCanvasElement) {
-    let ratio = window.device_pixel_ratio();
+/// Finds out whether the computer keeps up. Late pictures also make the keys late.
+#[derive(Default)]
+struct Pace {
+    /// The usual time between two pictures in milliseconds.
+    gap: f64,
+    pictures: u32,
+}
+impl Pace {
+    fn too_slow(&mut self, gap: f64) -> bool {
+        // A page in the background gets no pictures. That says nothing about the computer.
+        if gap > 0.0 && gap < 500.0 {
+            self.gap += (gap.min(100.0) - self.gap) / f64::from(self.pictures.min(60) + 1);
+            self.pictures += 1;
+        }
+        self.pictures > 60 && self.gap > 21.0
+    }
+}
+
+/// Gives the canvas as many pixels as the screen has in its place. A computer that is too slow for that, usually one
+/// without a graphics card for the browser, gets the 1280x720 that the art is made for.
+fn fit(window: &Window, target: &HtmlCanvasElement, slow: bool) {
+    let most = f64::from(target.client_width()).max(1.0);
+    let ratio = if slow { window.device_pixel_ratio().min(WIDTH / most) } else { window.device_pixel_ratio() };
     let pixels = |points: i32| (f64::from(points) * ratio).round().max(1.0) as u32;
     let (w, h) = (pixels(target.client_width()), pixels(target.client_height()));
     // Setting the size also clears the canvas.
@@ -82,9 +102,10 @@ fn start() -> Result<(), JsValue> {
     let lost = input.clone();
     on(&window, "blur", move |_: Event| lost.borrow_mut().push(Input::LostFocus))?;
     on(&target, "contextmenu", |e: Event| e.prevent_default())?;
-    fit(&window, &target);
-    let (w, t) = (window.clone(), target.clone());
-    on(&window, "resize", move |_: Event| fit(&w, &t))?;
+    let slow = Rc::new(Cell::new(false));
+    fit(&window, &target, false);
+    let (w, t, s) = (window.clone(), target.clone(), slow.clone());
+    on(&window, "resize", move |_: Event| fit(&w, &t, s.get()))?;
 
     // The browser may take the graphics card away, for example when the computer sleeps.
     let gpu = Rc::new(RefCell::new(Some(Gpu::new(&target, &ui.borrow().c)?)));
@@ -101,7 +122,7 @@ fn start() -> Result<(), JsValue> {
     let next: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::default();
     let again = next.clone();
     let page = window.clone();
-    let (mut last, mut hand) = (None, false);
+    let (mut last, mut hand, mut pace) = (None, false, Pace::default());
     let frame = move |now: f64| {
         #[cfg(feature = "measure")]
         game::measure::lap_on(0, game::measure::Step::Between, true);
@@ -125,7 +146,12 @@ fn start() -> Result<(), JsValue> {
         }
         #[cfg(feature = "measure")]
         game::measure::lap(game::measure::Step::Input);
-        let seconds = (now - last.replace(now).unwrap_or(now)) / 1000.0;
+        let gap = now - last.replace(now).unwrap_or(now);
+        if !slow.get() && pace.too_slow(gap) {
+            slow.set(true);
+            fit(&page, &target, true);
+        }
+        let seconds = gap / 1000.0;
         ui.frame(seconds.clamp(0.0, 0.1));
         if restored.take() {
             match Gpu::new(&target, &ui.c) {

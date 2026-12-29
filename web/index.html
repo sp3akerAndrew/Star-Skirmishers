@@ -31,4 +31,17 @@ for(const b of document.querySelectorAll('#touch button')){
   b.addEventListener('pointerdown',press(true))
   for(const end of ['pointerup','pointercancel','pointerleave'])b.addEventListener(end,press(false))
 }
+// ?speed shows how fast this computer draws, to look into complaints about late keys.
+if(new URLSearchParams(location.search).has('speed')){
+  const box=document.body.appendChild(document.createElement('pre')),canvas=document.querySelector('#game')
+  box.style.cssText='position:fixed;left:0;top:0;margin:0;padding:6px;background:#000c;color:#fff;font:14px monospace;pointer-events:none'
+  const gl=document.createElement('canvas').getContext('webgl2'),info=gl?.getExtension('WEBGL_debug_renderer_info')
+  const card=gl?gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER):'none'
+  let gaps=[],keys=[],last=0
+  const sum=(name,list)=>{const a=[...list].sort((x,y)=>x-y),at=f=>a.length?Math.round(a[Math.min(a.length-1,Math.floor(a.length*f))]):'-';return `${name}: usual ${at(.5)} ms, slow ${at(.95)} ms, worst ${at(1)} ms (${a.length})`}
+  new PerformanceObserver(l=>{for(const e of l.getEntries())if(e.name==='keydown')keys.push(e.duration)}).observe({type:'event',durationThreshold:16})
+  const frame=now=>{if(last)gaps.push(now-last);last=now;gaps=gaps.slice(-1800);keys=keys.slice(-100);requestAnimationFrame(frame)}
+  requestAnimationFrame(frame)
+  setInterval(()=>{box.textContent=[card,`${canvas.width}x${canvas.height} on ${innerWidth}x${innerHeight} at ${devicePixelRatio}`,sum('Between pictures',gaps),sum('Key to picture',keys)].join('\n')},1000)
+}
 </script></html>
