@@ -1,6 +1,8 @@
 # Star Skirmishers 1.11 in Rust
 
-The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. It is a local copy for trying out. Nothing here publishes to Maincloud or to the web page. The JavaScript original is in `js/` for comparison.
+The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. The client without Bevy is the one for browsers, and the Bevy one is a desktop program. The JavaScript original is in `js/` for comparison.
+
+Play the browser client at https://sp3akerandrew.github.io/Star-Skirmishers/rust/. Its server is the database `star-skirmishers-rust` on Maincloud. The JavaScript game has a page and a database of its own, so players of the two cannot meet.
 
 ## Play
 
@@ -8,7 +10,7 @@ The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/
 ./scripts/play.ps1
 ```
 
-This starts a SpacetimeDB server for this game alone, publishes the module to it, and opens the game at http://127.0.0.1:3180/. Open that address in a second window to play against yourself online. Each tab is a player of its own. The version without Bevy is at http://127.0.0.1:3180/light.html, and both can play each other. If something is not built yet, it is built first, which takes about 20 minutes the first time and half a minute after changes to the client.
+This starts a SpacetimeDB server for this game alone, publishes the module to it, and opens the game at http://127.0.0.1:3180/light.html. Open that address in a second window to play against yourself online. Each tab is a player of its own. The desktop program can play against the browser client. If something is not built yet, it is built first, which takes about 20 minutes the first time and half a minute after changes to the client.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 
@@ -44,11 +46,19 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 | --- | --- |
 | `play.ps1` | Everything below, as far as needed |
 | `play.ps1 -Lan` | The same, and lets phones in the same private network play the version without Bevy, at the address that it prints. `lan.mjs` passes on only the game's own connection. Needs Node, and Windows Firewall has to allow it |
-| `build-web.ps1` | Builds both browser versions into `dist/`, or with `-Light` only the one without Bevy |
+| `build-web.ps1` | Builds the browser client into `dist/`. `-Bevy` also builds the Bevy client for the browser, to compare them. `-Public` builds the browser client for the web page into `dist/public` |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
 
 The desktop program is `cargo run -p client --profile web -j 4`. It makes its own sounds with the formulas that browsers use, in `mixer.rs`. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
+
+## Publishing
+
+Only do this while nobody plays. Clients with other rules than the server are refused, so publish the server and the page one right after the other.
+
+1. Build the module like `publish.ps1` does, and publish it with `--server maincloud` and the login of the owner. A change to what a table holds may need new tables or deleting the data. A change to `sight.rs` does not, because snapshots are stored as bytes.
+2. Run `build-web.ps1 -Public` and commit the three files in `dist/public` to the branch `rust-page` of the fork. That branch holds nothing else.
+3. Start the workflow "Web page" on the branch `multiplayer`. It publishes both pages together.
 
 ## Differences from the JavaScript version
 

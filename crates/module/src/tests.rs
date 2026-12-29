@@ -649,6 +649,24 @@ fn shows_equipment_once_used_and_the_stage_of_damage() {
 }
 
 #[test]
+fn shows_which_way_a_visible_ship_turns_and_for_how_long() {
+    let s = Server::new();
+    s.battle(&starter(), &starter());
+    let steering = || match s.sight(BOB).foe {
+        Foe::Visible(f) => (f.steer_dir, (f.steer_time * 120.0).round()),
+        other => panic!("{other:?}"),
+    };
+    s.hold(ANN, TURNING, 8);
+    s.steps(4);
+    assert_eq!(steering(), (-1, 4.0));
+    s.steps(4);
+    assert_eq!(steering(), (-1, 8.0));
+    s.hold(ANN, 0, 4);
+    s.steps(4);
+    assert_eq!(steering().0, 0);
+}
+
+#[test]
 fn hides_a_cloaked_ship_except_while_it_flickers() {
     let s = Server::new();
     s.battle(&ship(0, 0, &[W1, A1]), &starter());

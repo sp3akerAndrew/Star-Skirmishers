@@ -59,6 +59,9 @@ pub struct FoeShip {
     pub vx: f32,
     pub vy: f32,
     pub angle: f32,
+    /// Left, right or neither, and for how long. A turn takes a moment to reach full speed.
+    pub steer_dir: i8,
+    pub steer_time: f32,
     pub thrust: bool,
     pub engine: u8,
     pub wake: f32,
@@ -222,8 +225,8 @@ fn foe_ship(s: &Pilot, time: f64) -> Foe {
     }
     let lit = (0..s.sectors()).filter(|&k| s.lit[k] > 0.0);
     Foe::Visible(Box::new(FoeShip {
-        hull, name: s.build.name.clone(), x, y, vx: s.vx as f32, vy: s.vy as f32, angle, thrust: s.thrust, engine: s.build.levels[S1],
-        wake: s.wake as f32, jump: s.jump as f32, charge: s.charge as f32, ram: s.ram as f32,
+        hull, name: s.build.name.clone(), x, y, vx: s.vx as f32, vy: s.vy as f32, angle, steer_dir: s.steer_dir,
+        steer_time: s.steer_time as f32, thrust: s.thrust, engine: s.build.levels[S1], wake: s.wake as f32, jump: s.jump as f32, charge: s.charge as f32, ram: s.ram as f32,
         reach: if s.ram > 0.0 { s.item(W15).map_or(0.0, |q| q.r as f32) } else { 0.0 },
         damage: damage_stage(s), shield: s.shield > 0, guard: s.guard > 0.0, burn: s.burn > 0.0, flash: s.flash > 0.0,
         turret: (s.shown & W6.bit() != 0).then_some(s.turret as f32),

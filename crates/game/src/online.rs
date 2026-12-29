@@ -17,7 +17,7 @@ use crate::platform;
 use serde_json::{json, Value};
 use shared::catalog::{spec, Item, Item::*};
 use shared::combat::{Body, Cue, Game, Igniter, Keys, Line, Loss, Mine as Mined, Options, Paint, Pilot, Shot, ShotKind, Wave};
-use shared::combat::{MOON, MOON_GRAVITY, PLANET, PLANET_GRAVITY};
+use shared::combat::{LEFT, MOON, MOON_GRAVITY, PLANET, PLANET_GRAVITY, RIGHT, THRUST};
 use shared::edits::{fleet_edits, Edit};
 use shared::fleet::{Fleet, Ship};
 use shared::math::{at, clamp, diff, dist, frame, wrap, DT, H, TAU, W};
@@ -31,7 +31,11 @@ pub const DEBUG_NAMES: [&str; 3] = ["OFF", "ON SCREEN", "FULL"];
 const CODE_LETTERS: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 5;
 const NAME_LENGTH: usize = 14;
-const SERVER: &str = "http://127.0.0.1:3100";
+/// The local server, unless the build names another one.
+const SERVER: &str = match option_env!("SS_SERVER") {
+    Some(server) => server,
+    None => "http://127.0.0.1:3100",
+};
 const DATABASE: &str = "star-skirmishers-rust";
 /// How long an enemy shot may take to catch up with its true place, in seconds.
 const CATCH_UP: f64 = 0.25;
@@ -247,6 +251,7 @@ fn known_foe(foe: &Foe, fac: u8, last: Option<Pilot>) -> Pilot {
                 q.r = v.reach.into();
             }
             (s.x, s.y, s.vx, s.vy, s.angle) = (v.x.into(), v.y.into(), v.vx.into(), v.vy.into(), v.angle.into());
+            (s.steer_dir, s.steer_time) = (v.steer_dir, v.steer_time.into());
             (s.thrust, s.wake, s.jump, s.charge, s.ram) = (v.thrust, v.wake.into(), v.jump.into(), v.charge.into(), v.ram.into());
             (s.shield, s.guard, s.burn, s.flash) = (v.shield.into(), f64::from(v.guard), f64::from(v.burn), f64::from(v.flash));
             (s.turret, s.shown) = (v.turret.unwrap_or(0.0).into(), v.used);
@@ -263,6 +268,16 @@ fn known_foe(foe: &Foe, fac: u8, last: Option<Pilot>) -> Pilot {
             s
         }
     }
+}
+
+/// The enemy ship for the simulation, and the keys that let it go on turning and thrusting as it does.
+fn flying_foe(mut foe: Pilot, visible: bool) -> (Pilot, Keys) {
+    let turning = if visible { foe.steer_dir } else { 0 };
+    let keys = u32::from(visible && foe.thrust) << THRUST | u32::from(turning < 0) << LEFT | u32::from(turning > 0) << RIGHT;
+    foe.fit.gear.clear();
+    (foe.hp, foe.invincible, foe.down, foe.burn, foe.spin) = (1e6, true, false, 0.0, 0.0);
+    foe.exited = !visible;
+    (foe, keys)
 }
 
 impl Fight {
@@ -735,7 +750,7 @@ impl Ui {
         let (row, old) = (f.sight.clone(), f.played.replace(f.sight.clone()));
         let (sight, seat) = (&row.sight, self.online.seat);
         let mirror = |side: u8| side ^ seat;
-        let seen = |n: &News| if let Foe::Visible(v) = &n.sight.foe { Some((v.x, v.y, v.angle)) } else { None };
+        let seen = |n: &News| if let Foe::Visible(v) = &n.sight.foe { Some((v.x, v.y)) } else { None };
         let (visible, was) = (seen(&row), old.as_ref().and_then(|n| seen(n)));
         let replaced = old.as_ref().is_none_or(|n| n.sight.me.slot != sight.me.slot);
 
@@ -747,21 +762,9 @@ impl Ui {
             sim.active[0] = own;
             fly_on(&mut sim.pilots[own], &sight.me);
         }
-        // Guess that the enemy goes on turning and thrusting as it did.
         if let Some(g) = &self.game {
-            let mut foe = g.ship(1).clone();
-            let mut turning = 0;
-            if let (Some((_, _, a)), Some((_, _, b)), Some(old)) = (visible, was, &old) {
-                let steps = row.step.saturating_sub(old.step);
-                if steps > 0 && steps < 30 && foe.jump == 0.0 {
-                    let turned = diff(f64::from(a - b), TAU) / (f64::from(steps) * DT);
-                    turning = if turned.abs() <= 0.3 { 0 } else if turned > 0.0 { 1 } else { -1 };
-                }
-            }
-            f.foe_keys = u32::from(visible.is_some() && foe.thrust) | u32::from(turning < 0) << 1 | u32::from(turning > 0) << 2;
-            foe.fit.gear.clear();
-            (foe.hp, foe.invincible, foe.down, foe.burn, foe.spin) = (1e6, true, false, 0.0, 0.0);
-            (foe.steer_dir, foe.steer_time, foe.exited) = (turning, 0.28, visible.is_none());
+            let (foe, keys) = flying_foe(g.ship(1).clone(), visible.is_some());
+            f.foe_keys = keys;
             let i = sim.active[1];
             sim.pilots[i] = foe;
         }
@@ -815,7 +818,7 @@ impl Ui {
                 // A cloaked ship can be heard but not placed. Its sparks land out of view.
                 let (mut x, mut y) = e.place.map_or((wrap(self.camera.x + W / 2.0, W), self.camera.y), |(x, y)| (x.into(), y.into()));
                 // Ships are drawn ahead of the news, so their hits move along with them.
-                let real = if who == 0 { Some((news.sight.me.x, news.sight.me.y)) } else { seen(&news).filter(|_| visible.is_some()).map(|v| (v.0, v.1)) };
+                let real = if who == 0 { Some((news.sight.me.x, news.sight.me.y)) } else { seen(&news).filter(|_| visible.is_some()) };
                 if let (Some(_), Some((rx, ry)), Cue::Hit | Cue::Shield | Cue::Crack) = (e.place, real, e.cue) {
                     let p = f.sim.ship(who.into());
                     x += diff(p.x - f64::from(rx), W);
@@ -1225,5 +1228,51 @@ impl Ui {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(id: u8) -> Game {
+        let fleet = |fac| Fleet { ships: vec![Some(Ship { id, fac: Some(fac), ..Ship::default() })], ..Fleet::default() };
+        Game::new(&[&fleet(0), &fleet(1)], &[0, 0], 1, Options::default())
+    }
+    /// How far off the enemy's angle is on every step, in degrees, when the news is `delay` steps old.
+    fn errors(keys: impl Fn(u32) -> Keys, hull: u8, steps: u32, delay: u32) -> Vec<f64> {
+        let (mut server, mut truth, mut news) = (game(hull), Vec::new(), Vec::new());
+        for step in 0..steps {
+            if step % 4 == 0 {
+                let sight = shared::sight::Sight::of(&server, 0, vec![], 0, vec![]);
+                news.push(shared::decode::<shared::sight::Sight>(&shared::encode(&sight)).unwrap());
+            }
+            truth.push(server.ship(1).angle);
+            server.step(&[0, keys(step)]);
+        }
+        let mut all = Vec::new();
+        for step in delay + 4..steps {
+            let n = (step - delay) / 4;
+            let known = known_foe(&news[n as usize].foe, 1, None);
+            let (foe, keys) = flying_foe(known, true);
+            let mut sim = game(hull);
+            let i = sim.active[1];
+            sim.pilots[i] = foe;
+            for _ in n * 4..step {
+                sim.step(&[0, keys]);
+            }
+            all.push(diff(sim.ship(1).angle - truth[step as usize], TAU).to_degrees().abs());
+        }
+        all
+    }
+
+    #[test]
+    fn follows_the_enemys_turn_exactly_while_the_same_key_is_held() {
+        // A turn that began at step 40 is known from the news of step 44 on, while it still gathers speed.
+        let turn = |s: u32| if s < 40 { 0 } else { 1 << RIGHT };
+        for hull in 0..3 {
+            let late = errors(turn, hull, 200, 8).split_off(40);
+            assert!(late.iter().all(|e| *e < 0.01), "{hull} {late:?}");
+        }
     }
 }

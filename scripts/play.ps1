@@ -14,7 +14,7 @@ function Wait-Port($port, $name, $address = '127.0.0.1') {
     throw "The $name did not start."
 }
 
-if (-not (Test-Path dist/star-skirmishers_bg.wasm) -or -not (Test-Path dist/star-skirmishers-light_bg.wasm)) { & ./scripts/build-web.ps1; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+if (-not (Test-Path dist/star-skirmishers-light_bg.wasm)) { & ./scripts/build-web.ps1; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
 if (-not (Test-Path target/release/serve.exe)) { cargo build -p serve --release -j 4; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
 
 $started = @()
@@ -39,9 +39,8 @@ try {
         $started += Start-Process node -ArgumentList 'scripts/lan.mjs', $address -NoNewWindow -PassThru
         Wait-Port 3181 'server for the network' $address
     }
-    if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3180/' }
-    Write-Host "`nThe game is at http://127.0.0.1:3180/. Open that address in two windows to play against yourself online."
-    Write-Host "The version without Bevy is at http://127.0.0.1:3180/light.html."
+    if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3180/light.html' }
+    Write-Host "`nThe game is at http://127.0.0.1:3180/light.html. Open that address in two windows to play against yourself online."
     if ($started) { Read-Host 'Press Enter to stop the servers' | Out-Null }
 }
 finally {

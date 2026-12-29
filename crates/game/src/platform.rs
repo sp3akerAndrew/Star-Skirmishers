@@ -20,19 +20,23 @@ mod web {
     pub fn date() -> String {
         js_sys::Date::new_0().to_iso_string().into()
     }
+    /// The JavaScript game is on the same web site. It keeps the same things in another form, so the names must differ.
+    fn own(key: &str) -> String {
+        format!("rust-{key}")
+    }
     pub fn load(key: &str) -> Option<String> {
-        window().local_storage().ok()??.get_item(key).ok()?
+        window().local_storage().ok()??.get_item(&own(key)).ok()?
     }
     pub fn store(key: &str, value: &str) -> bool {
-        window().local_storage().ok().flatten().is_some_and(|s| s.set_item(key, value).is_ok())
+        window().local_storage().ok().flatten().is_some_and(|s| s.set_item(&own(key), value).is_ok())
     }
     /// Kept for this tab only, also when it reloads.
     pub fn load_tab(key: &str) -> Option<String> {
-        window().session_storage().ok()??.get_item(key).ok()?
+        window().session_storage().ok()??.get_item(&own(key)).ok()?
     }
     pub fn store_tab(key: &str, value: &str) {
         if let Ok(Some(s)) = window().session_storage() {
-            let _ = s.set_item(key, value);
+            let _ = s.set_item(&own(key), value);
         }
     }
     /// A setting from the address of the page, such as `?server=...`.
