@@ -1,15 +1,16 @@
 # Starts everything that the game needs on this computer and opens it in the browser. The first time it also builds
 # whatever is missing, which takes about 20 minutes. Closing this window stops the servers that it started.
-param([switch]$NoBrowser)
+# -Lan also lets phones and computers in the same private network play, see lan.mjs.
+param([switch]$NoBrowser, [switch]$Lan)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 
-function Test-Port($port) {
+function Test-Port($port, $address = '127.0.0.1') {
     $client = [Net.Sockets.TcpClient]::new()
-    try { $client.Connect('127.0.0.1', $port); $true } catch { $false } finally { $client.Dispose() }
+    try { $client.Connect($address, $port); $true } catch { $false } finally { $client.Dispose() }
 }
-function Wait-Port($port, $name) {
-    foreach ($i in 1..60) { if (Test-Port $port) { return }; Start-Sleep -Milliseconds 500 }
+function Wait-Port($port, $name, $address = '127.0.0.1') {
+    foreach ($i in 1..60) { if (Test-Port $port $address) { return }; Start-Sleep -Milliseconds 500 }
     throw "The $name did not start."
 }
 
@@ -29,6 +30,14 @@ try {
     if (-not (Test-Port 3180)) {
         $started += Start-Process target/release/serve.exe -NoNewWindow -PassThru
         Wait-Port 3180 'web server'
+    }
+    if ($Lan) {
+        # Only the network that leads to the internet, and only if Windows knows it as private.
+        $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+        if ((Get-NetConnectionProfile -InterfaceIndex $route.InterfaceIndex).NetworkCategory -ne 'Private') { throw 'This network is set to public in Windows.' }
+        $address = (Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
+        $started += Start-Process node -ArgumentList 'scripts/lan.mjs', $address -NoNewWindow -PassThru
+        Wait-Port 3181 'server for the network' $address
     }
     if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3180/' }
     Write-Host "`nThe game is at http://127.0.0.1:3180/. Open that address in two windows to play against yourself online."

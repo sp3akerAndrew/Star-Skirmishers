@@ -43,6 +43,7 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 | Script | What it does |
 | --- | --- |
 | `play.ps1` | Everything below, as far as needed |
+| `play.ps1 -Lan` | The same, and lets phones in the same private network play the version without Bevy, at the address that it prints. `lan.mjs` passes on only the game's own connection. Needs Node, and Windows Firewall has to allow it |
 | `build-web.ps1` | Builds both browser versions into `dist/`, or with `-Light` only the one without Bevy |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
