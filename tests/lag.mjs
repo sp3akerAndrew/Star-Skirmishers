@@ -8,7 +8,7 @@ import {fleet,purchase,changeLevel} from '../src/fleet.mjs'
 
 const stub={name:'stub',setup(b){
   b.onResolve({filter:/^spacetimedb\/server$/},()=>({path:'stub',namespace:'stub'}))
-  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const t=new Proxy({},{get:()=>()=>({})})'}))
+  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const t=new Proxy({},{get:()=>()=>({default(){return this}})})'}))
 }}
 const bundle=await build({entryPoints:['spacetimedb/src/sight.ts'],bundle:true,write:false,format:'esm',plugins:[stub]})
 const {snapshotFor}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
@@ -31,11 +31,13 @@ async function open(link){
 }
 
 /** way(t) is the delay in ms of something sent at t ms. Nothing overtakes what was sent before it. */
-async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''}){
+async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack='',turns=null}){
   const chance=random(7),fleets=[0,1].map(()=>{const f=fleet(2000,6,false,1);f.cash=5000;purchase(f,0,1);for(const k of ['w13','s1'])changeLevel(f,0,k);return f})
   if(attack)for(const k of [attack,'s1','s1'])changeLevel(fleets[1],0,k)
   // How far from the enemy each new shot is first drawn, and the farthest that a shot moves in one frame.
   const first=[];let youngest=0,last=null,leap=0
+  // Where the enemy was drawn to point at each step, and how far off that was once the server got there. In degrees.
+  const drawn=new Map(),off=[],jolts=[];let turnOff=null
   const server=duel(fleets,[0,0],5),ahead=5e6,starts=2500,queue=new Map(),events=[[],[]]
   let step=0,held=0,missed=0,ticks=0,used=[],refused=0,judged=0,astray=0,turnedAt=0,lastDown=0,lastUp=0,o,row=null
   const mail=[],post=(at,run)=>{mail.push({at,run});mail.sort((a,b)=>a.at-b.at)}
@@ -77,7 +79,11 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
         if(k!==undefined){held=k;missed=0}else if(++missed>30)held=0
         // What the server plays while a turn key has been down, or up, for longer than the news needs.
         if(tick>starts+2000&&tick-turnedAt>400){judged++;if((held>>2&1)-(held>>1&1)!==want.turn)astray++}
-        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>!!attack&&(i===4?step%150<20:i===2?attack!=='w6'&&step%400<200:i===0))]);step++
+        server.step([Array.from({length:11},(_,i)=>!!(held>>i&1)),Array.from({length:11},(_,i)=>turns?i===0||i===1&&turns(step)<0||i===2&&turns(step)>0:!!attack&&(i===4?step%150<20:i===2?attack!=='w6'&&step%400<200:i===0))]);step++
+        if(drawn.has(step)){
+          const wrong=diff(drawn.get(step)-server.ships[1].angle,TAU)*360/TAU;drawn.delete(step)
+          off.push(Math.abs(wrong));if(turnOff!==null)jolts.push(Math.abs(wrong-turnOff));turnOff=wrong
+        }
         for(const e of server.events)events[0].push({kind:e.kind,side:e.ship?.team??e.t,own:!!e.ship,jumping:false,place:{x:e.x,y:e.y}})
         server.events.length=0
         for(const s of server.ships){s.hp=s.cfg.hp;s.energy=s.cfg.bat}
@@ -93,6 +99,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
     page.now=t-ms;page.frame(ms)
     const {state,game,online}=page.see()
     if(state!=='fight'||t<starts+1500)continue
+    if(turns)drawn.set(online.step,game.ships[1].angle)
     const enemy=game.shots.filter(p=>p.owner===1)
     const fresh=enemy.filter(p=>p.age<youngest-.02)
     if(last&&fresh.length)first.push(Math.max(...fresh.map(p=>frame(game.ships[1],p).d)))
@@ -108,6 +115,10 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack=''})
     if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
   }
   const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
+  if(turns){
+    const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,most=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length*.95)]
+    return {name,frames:off.length,off:+mean(off).toFixed(2),most:+most(off).toFixed(2),jolt:+mean(jolts).toFixed(3)}
+  }
   if(attack)return {name,shots:first.length,nearest:Math.round(Math.min(...first)),farthest:Math.round(Math.max(...first)),leap:Math.round(leap)}
   return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1)}
 }
@@ -128,6 +139,15 @@ console.table(results)
 const shots=[]
 for(const weapon of ['w6','w14','w1','w2','w11'])for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])shots.push(await play({name:weapon+' '+name,seconds:20,down,attack:weapon}))
 console.table(shots)
+// How well the enemy's turning is foreseen. Each pattern gives its turn key for a step of 1/120 second.
+const patterns={
+  taps:s=>s%90<12?Math.floor(s/90)%2*2-1:0,
+  holds:s=>s%240<150?Math.floor(s/240)%2*2-1:0,
+  reversals:s=>Math.floor(s/60)%2*2-1
+}
+const enemyTurns=[]
+for(const [kind,turns] of Object.entries(patterns))for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])enemyTurns.push(await play({name:kind+' '+name,seconds:30,down,turns}))
+console.table(enemyTurns)
 if(!process.env.MEASURE){
   // A muzzle is up to 35 from the middle of its ship. Late news of a shot from close by leaves little time to show it.
   for(const r of shots){assert.ok(r.shots>5,r.name+': the enemy fires');const near=r.name==='w6 far away';assert.ok(r.farthest<(near?120:70),r.name+': enemy shots start at the enemy ship');assert.ok(r.leap<(near?100:40),r.name+': enemy shots fly without jumps')}
@@ -140,5 +160,7 @@ if(!process.env.MEASURE){
     assert.ok(r.astray<=1,r.name+': the server turns the ship with the keys, even if they are late')
     assert.ok(r.beam<=r.frames*.02,r.name+': the laser follows its key')
   }
+  // Nobody can foresee a new key, so some error stays. Guessing the turn from the last two angles was 18, 21 and 34 off.
+  for(const [name,most] of [['taps steady',14],['taps jitter',16],['taps far away',29]])assert.ok(enemyTurns.find(r=>r.name===name).off<most,name+': short enemy turns are foreseen')
   console.log('PASS the ship and its laser follow the keys when updates are late')
 }

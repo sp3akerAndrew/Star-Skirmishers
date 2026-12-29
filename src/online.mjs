@@ -262,11 +262,10 @@ function onlinePredict(){
   const s=Object.assign(sim.teams[0][own.slot],own,tough,{armor:[...own.armor],lit:[...own.lit],
     cool:Object.fromEntries(me.gear.map((q,i)=>[q.id,cool[i]])),last:keyList(used),ramReady:false,igniter:{x:0,y:0,team:1,slot:0,power:0}})
   s.exited=own.exited||hp<=0
-  const steps=visible&&wasVisible?row.step-old.step:0,turned=steps>0?diff(row.foe.value.angle-old.foe.value.angle,TAU)/(steps*dt):0
-  const turning=Math.abs(turned)>.3&&steps<30&&!foe.jump?Math.sign(turned):0
-  online.foeKeys=[visible&&foe.thrust,turning<0,turning>0]
+  // The enemy keeps doing what the server last saw, until there is other news.
+  online.foeKeys=[visible&&foe.thrust,row.foeSteerDir<0,row.foeSteerDir>0]
   sim.follow({
-    time:row.time,ships:[s,{...foe,...tough,gear:[],cool:{},armor:[...foe.armor],lit:[...foe.lit],burn:0,spin:0,steerDir:turning,steerTime:.28,exited:!visible}],
+    time:row.time,ships:[s,{...foe,...tough,gear:[],cool:{},armor:[...foe.armor],lit:[...foe.lit],burn:0,spin:0,steerDir:row.foeSteerDir,steerTime:row.foeSteerTime,exited:!visible}],
     // The moon and the smallest rocks share a type. Only the moon is this large.
     bodies:row.bodies.map(b=>({...b,hp:Infinity,spin:row.moonSpin,g:b.type===6?1210000:b.type===7&&b.r===22?105000:0})),
     shots:row.shots.map(p=>({...p,owner:mirror(p.side),slot:p.side===online.seat?own.slot:0,l:p.side===online.seat?me.gear.find(q=>q.id===p.id)?.l??1:1,

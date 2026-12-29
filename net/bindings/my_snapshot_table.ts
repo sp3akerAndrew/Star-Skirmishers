@@ -61,4 +61,6 @@ export default __t.row({
   get events() {
     return __t.array(SightEvent);
   },
+  foeSteerDir: __t.i8().name("foe_steer_dir"),
+  foeSteerTime: __t.f32().name("foe_steer_time"),
 });

@@ -70,6 +70,9 @@ export const Sight = {
     width: t.f32(), color: t.string(), spread: t.option(t.f32()),
   })),
   events: t.array(SightEvent),
+  // Which way the enemy turns, and for how long, because a turn takes a moment to reach full speed. Both are 0 while it
+  // is not visible. New columns belong here at the end, with a default, or publishing would have to delete every match.
+  foeSteerDir: t.i8().default(0), foeSteerTime: t.f32().default(0),
 };
 
 function ownShip(s: Pilot, keys: number): Infer<typeof OwnShip> {
@@ -108,12 +111,13 @@ function foeShip(s: Pilot, time: number): Infer<typeof Foe> {
 }
 
 export function snapshotFor(game: Game, side: number, need: number[], keys: number, events: SeenEvent[]) {
+  const rival = game.ships[1 - side]!, foe = foeShip(rival, game.time), steering = foe.tag === 'visible';
   return {
     time: game.time, theme: game.theme, sky: game.sky, moonSpin: game.bodies.find(b => b.type === 7)?.spin ?? 0,
     after: game.after ?? undefined, need,
     me: ownShip(game.ships[side]!, keys),
     reserves: game.reserves(side).map(s => ({ slot: s.slot, hp: s.hp, armor: s.armor, kills: s.build.kills })),
-    foe: foeShip(game.ships[1 - side]!, game.time),
+    foe,
     losses: game.losses.map(l => ({ side: l.team, hull: l.id, at: l.at })),
     bodies: game.bodies.map(({ type, x, y, vx, vy, r }) => ({ type, x, y, vx, vy, r })),
     shots: game.shots.map(p => ({
@@ -124,6 +128,6 @@ export function snapshotFor(game: Game, side: number, need: number[], keys: numb
     lines: game.lines.map(l => ({
       side: l.owner, x: l.x, y: l.y, angle: l.a, length: l.d, left: l.left, width: l.width ?? 0, color: l.color ?? '', spread: l.spread,
     })),
-    events,
+    events, foeSteerDir: steering ? rival.steerDir : 0, foeSteerTime: steering ? rival.steerTime : 0,
   };
 }
