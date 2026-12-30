@@ -65,11 +65,11 @@ The main menu has "Bugs + suggestions" and the switch "Allow debug logging", whi
 Both go to private tables, which only the owner of the database can read:
 
 ```powershell
-spacetime sql star-skirmishers-rust --server maincloud "select id, at, kind, text, client, version from report"
-spacetime sql star-skirmishers-rust --server maincloud "select at, client, version, log from debug_log"
+spacetime --config-path $env:LOCALAPPDATA\SpacetimeDB\config\maincloud.toml sql star-skirmishers-rust --server maincloud "select id, at, kind, text, client, version from report"
+spacetime --config-path $env:LOCALAPPDATA\SpacetimeDB\config\maincloud.toml sql star-skirmishers-rust --server maincloud "select at, client, version, log from debug_log"
 ```
 
-A row does not say who sent it. `sender` counts what each player sent, for the limits in `reports.rs`, and forgets it after an hour. Logs are deleted after 30 days.
+A row does not say who sent it. `sender` counts what each player sent, for the limits in `reports.rs`, and forgets it after an hour. SpacetimeDB's own history of calls still has the random id of the player. Logs are deleted after 30 days.
 
 ## Publishing
 
