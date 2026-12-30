@@ -26,7 +26,7 @@ async function open(link){
   const main=canvas(),window={},store={getItem:()=>null,setItem:noop},page={now:0,next:null}
   const document={createElement:canvas,querySelector:q=>q==='canvas'?main:{classList:{toggle:noop},remove:noop},querySelectorAll:()=>[]}
   const args={window,document,localStorage:store,sessionStorage:store,requestAnimationFrame:f=>{page.next=f},performance:{now:()=>page.now},Image:class{set src(_){queueMicrotask(()=>this.onload?.())}decode=async()=>{}},link}
-  const game=await new Async(...Object.keys(args),program+'\n;draw=noop=>{};spacetime={connect:link};allowLogging=true;openOnline();return {see:()=>({state,game,online,journal})}')(...Object.values(args))
+  const game=await new Async(...Object.keys(args),program+'\n;draw=noop=>{};spacetime={connect:link};allowLogging=true;openOnline();return {see:()=>({state,game,online,journal,lag:lagReport()})}')(...Object.values(args))
   return Object.assign(page,{window,see:game.see,frame(ms){page.now+=ms;page.next(page.now)}})
 }
 
@@ -63,7 +63,7 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack='',t
   }
   o.onStatus('ready');see(0)
   const keys=new Map(),wrong={turn:0,beam:0},slow=[];let frames=0,lastAngle=null,change=0,want={turn:0,fire:false},since=0,plan=600,late=null
-  const key=(code,on)=>{if(!!keys.get(code)===on)return;keys.set(code,on);page.window[on?'onkeydown':'onkeyup']({code,repeat:false,preventDefault:noop})}
+  const key=(code,on)=>{if(!!keys.get(code)===on)return;keys.set(code,on);page.window[on?'onkeydown':'onkeyup']({code,repeat:false,timeStamp:page.now,preventDefault:noop})}
   for(let t=0;t<seconds*1000;){
     const ms=1000/fps+hitch(t);t+=ms
     // Everything between two frames, in order.
@@ -114,13 +114,13 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack='',t
     if(want.turn?Math.sign(moved)!==want.turn||Math.abs(moved)<.004:Math.abs(moved)>.015)wrong.turn++
     if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
   }
-  const {journal}=page.see(),count=action=>journal.filter(e=>e[1]==='key'&&e[2]===action&&e[3]===1).length
+  const {journal,lag}=page.see(),count=action=>journal.filter(e=>e[1]==='key'&&e[2]===action&&e[3]===1).length
   if(turns){
     const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,most=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length*.95)]
     return {name,frames:off.length,off:+mean(off).toFixed(2),most:+most(off).toFixed(2),jolt:+mean(jolts).toFixed(3)}
   }
   if(attack)return {name,shots:first.length,nearest:Math.round(Math.min(...first)),farthest:Math.round(Math.max(...first)),leap:Math.round(leap)}
-  return {name,frames,pressed:count('left')+count('right'),logged:journal.filter(e=>e[1]==='news').length,failed:[...new Set(journal.filter(e=>e[2]==='CHECK FAILED').map(e=>e[3]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1)}
+  return {name,frames,pressed:count('left')+count('right'),logged:journal.filter(e=>e[1]==='news').length,failed:[...new Set(journal.filter(e=>e[2]==='CHECK FAILED').map(e=>e[3]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1),lag}
 }
 
 const steady=()=>50,rough=random(3),jitter=()=>40+rough()*40
@@ -135,7 +135,7 @@ for(const c of [
   {name:'trickle',down:trickle,up:steady},{name:'outage',down:outage},{name:'hitches',down:steady,hitch:t=>t>6000&&t%2000<17?250:0},
   {name:'slow keys',down:steady,up:keysLate}
 ])results.push(await play({seconds:30,...c}))
-console.table(results)
+console.table(results.map(({lag,...r})=>({...r,gap:lag.pictures.usual,answer:lag.connection.usual,slowest:lag.connection.slow})))
 const shots=[]
 for(const weapon of ['w6','w14','w1','w2','w11'])for(const [name,down] of [['steady',steady],['jitter',jitter],['far away',()=>150]])shots.push(await play({name:weapon+' '+name,seconds:20,down,attack:weapon}))
 console.table(shots)
@@ -154,6 +154,11 @@ if(!process.env.MEASURE){
   for(const r of results){
     assert.equal(r.refused,0,r.name+': no keys refused')
     assert.ok(r.pressed>5&&r.logged>100,r.name+': keys and news are in the log')
+    // The log sums this up: 60 pictures a second, a key shown with the next one, and the way to the server and back.
+    const {pictures,keys,connection}=r.lag
+    assert.ok(pictures.count>1400&&pictures.usual===17&&keys.count>=r.pressed&&keys.worst<=(r.name==='hitches'?300:17),r.name+': pictures and keys are measured')
+    assert.equal(pictures['over 25']>0,r.name==='hitches',r.name+': only real hitches are slow pictures')
+    if(['steady','far away'].includes(r.name))assert.ok(Math.abs(connection.usual-(r.name==='steady'?100:300))<=17,r.name+': the connection is measured')
     if(['steady','jitter','far away'].includes(r.name))assert.equal(r.failed,'',r.name+': no check fails on a good connection')
     // Keys more than a second and a half past the last news are not played, so a very late server still shows.
     assert.ok(r.turn<=r.frames*.03,r.name+': the ship turns with the keys')

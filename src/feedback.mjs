@@ -11,7 +11,7 @@ const about={client:'js',version:'1.11 '+build}
 let allowLogging=getLocal('logging',false)===true,journal=[],newsAt=0
 const actions=['thrust','left','right','weapon 1','weapon 2','weapon 3','weapon 4','ability 1','ability 2','jump','ability 3']
 const maxLog=65536
-function toggleLogging(){allowLogging=!allowLogging;storeLocal('logging',allowLogging);journal=[]}
+function toggleLogging(){allowLogging=!allowLogging;storeLocal('logging',allowLogging);journal=[];lag=newLag()}
 const watched=()=>['launch','fight'].includes(state)&&(mode==='online'||solo&&['standard','custom'].includes(mode))
 function logged(kind,...entry){
   if(!allowLogging||!watched())return
@@ -21,7 +21,9 @@ function logged(kind,...entry){
 /** change: 0 released, 1 pressed, 2 still held although the game had let go of it. Only keys of the game are kept. */
 function logKey(e,change){
   const k=bindings.map(row=>row.indexOf(e.code)).find(k=>k>=0)
-  if(k!==undefined)logged('key',actions[k],change,state,Math.max(0,Math.round(performance.now()-e.timeStamp))||0)
+  if(k===undefined)return
+  if(change===1&&measuring()&&e.timeStamp<=performance.now())lag.waiting.push(e.timeStamp)
+  logged('key',actions[k],change,state,Math.max(0,Math.round(performance.now()-e.timeStamp))||0)
 }
 function logNews(step,used,sent,...more){
   const now=performance.now()
@@ -36,10 +38,59 @@ function logSteps(row){
   if(mask!==lastMask||!steps)logged('step',steps,mask)
   lastMask=mask;steps++
 }
+// How smoothly the fight ran, in ms. Each number is counted in steps of 1 ms, so a long fight takes no more memory.
+// Longer ones than a second are left out, because then the window was hidden.
+const tally=()=>({bins:new Uint32Array(1001),count:0,worst:0})
+const newLag=()=>({pictures:tally(),keys:tally(),draw:tally(),connection:tally(),lost:0,waiting:[]})
+let lag=newLag()
+const measuring=()=>allowLogging&&state==='fight'&&watched()
+function measure(what,ms){
+  if(!measuring()||!(ms>=0&&ms<=1000))return
+  const t=lag[what]
+  t.bins[Math.round(ms)]++;t.count++;t.worst=Math.max(t.worst,ms)
+}
+/** Called after each picture: the time since the last one, and when work on this one began. */
+function measurePicture(gap,began){
+  const now=performance.now()
+  measure('pictures',gap);measure('draw',now-began)
+  for(const pressedAt of lag.waiting.splice(0))measure('keys',now-pressedAt)
+}
+function summary({bins,count,worst}){
+  const at=share=>{let left=Math.ceil(count*share),ms=0;while((left-=bins[ms])>0)ms++;return ms}
+  return count?{count,usual:at(.5),slow:at(.95),worst:Math.round(worst)}:{count,usual:null,slow:null,worst:null}
+}
+/** usual is the median and slow the 95th percentile. */
+function lagReport(){
+  const {pictures,keys,draw,connection,lost}=lag
+  return {pictures:{...summary(pictures),'over 25':pictures.bins.subarray(26).reduce((a,b)=>a+b,0)},keys:summary(keys),draw:summary(draw),
+    connection:mode==='online'?{...summary(connection),lost}:null}
+}
+/** Only what many players have in common, so that it does not point to one of them. */
+function deviceReport(usualGap){
+  const agent=navigator.userAgent,find=list=>list.find(([,pattern])=>pattern.test(agent))
+  const browser=find([['Edge',/Edg\w*\/(\d+)/],['Opera',/OPR\/(\d+)/],['Samsung Internet',/SamsungBrowser\/(\d+)/],['Firefox',/(?:Firefox|FxiOS)\/(\d+)/],['Chrome',/(?:Chrome|CriOS)\/(\d+)/],['Safari',/Version\/(\d+).*Safari/]])
+  const system=find([['Windows',/Windows/],['Android',/Android/],['iOS',/iPhone|iPad/],['macOS',/Mac OS/],['ChromeOS',/CrOS/],['Linux',/Linux/]])
+  const hz=1000/usualGap,near=[30,50,60,72,75,90,100,120,144,165,240].sort((a,b)=>Math.abs(a-hz)-Math.abs(b-hz))[0]
+  return {browser:browser?browser[0]+' '+browser[1].exec(agent)[1]:'other',system:system?system[0]:'other',
+    'screen hz':usualGap&&Math.abs(near-hz)<=near*.05?near:null,'graphics chip':graphicsChip(),direct:!!direct}
+}
+let chip
+/** Whether the browser draws with the graphics chip, or null if it doesn't say. The name of the chip is not sent. */
+function graphicsChip(){
+  if(chip!==undefined)return chip
+  chip=null
+  try{
+    const gl=document.createElement('canvas').getContext('webgl'),info=gl.getExtension('WEBGL_debug_renderer_info')
+    const name=gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER)
+    if(typeof name==='string'&&name)chip=!/swiftshader|llvmpipe|softpipe|basic render|software/i.test(name)
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }catch{}
+  return chip
+}
 /** As much of the end of the fight as the server accepts, as plain ASCII. */
 export function packLog(entries,extra,max=maxLog){
   const plain=value=>JSON.stringify(value).replace(/[^\x20-\x7e]/g,'?')
-  const start=plain({...extra,actions,log:[]}).slice(0,-2),kept=[]
+  const start=plain({about:extra,actions,log:[]}).slice(0,-2),kept=[]
   let size=start.length+2
   for(let i=entries.length-1;i>=0;i--){
     const text=plain(entries[i])
@@ -50,10 +101,10 @@ export function packLog(entries,extra,max=maxLog){
 }
 /** Called when a fight is over. If the server cannot be reached, the log is dropped. */
 function sendLog(){
-  const entries=journal
-  journal=[];steps=0
+  const entries=journal,report=lagReport()
+  journal=[];steps=0;lag=newLag()
   if(!allowLogging||!entries.some(e=>e[1]==='step'))return
-  toServer('sendDebugLog',{...about,log:packLog(entries,{mode,rules:version})}).catch(()=>{})
+  toServer('sendDebugLog',{...about,log:packLog(entries,{mode,rules:version,device:deviceReport(report.pictures.usual),lag:report})}).catch(()=>{})
 }
 /** Uses the connection of an online match if there is one. */
 function toServer(reducer,args){
