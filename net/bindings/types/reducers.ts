@@ -12,7 +12,9 @@ import JoinRoomReducer from "../join_room_reducer";
 import LeaveMatchReducer from "../leave_match_reducer";
 import NextSkirmishReducer from "../next_skirmish_reducer";
 import PickFactionReducer from "../pick_faction_reducer";
+import SendDebugLogReducer from "../send_debug_log_reducer";
 import SendInputReducer from "../send_input_reducer";
+import SendReportReducer from "../send_report_reducer";
 import SubmitFleetReducer from "../submit_fleet_reducer";
 import UnreadyReducer from "../unready_reducer";
 
@@ -22,7 +24,9 @@ export type JoinRoomParams = __Infer<typeof JoinRoomReducer>;
 export type LeaveMatchParams = __Infer<typeof LeaveMatchReducer>;
 export type NextSkirmishParams = __Infer<typeof NextSkirmishReducer>;
 export type PickFactionParams = __Infer<typeof PickFactionReducer>;
+export type SendDebugLogParams = __Infer<typeof SendDebugLogReducer>;
 export type SendInputParams = __Infer<typeof SendInputReducer>;
+export type SendReportParams = __Infer<typeof SendReportReducer>;
 export type SubmitFleetParams = __Infer<typeof SubmitFleetReducer>;
 export type UnreadyParams = __Infer<typeof UnreadyReducer>;
 

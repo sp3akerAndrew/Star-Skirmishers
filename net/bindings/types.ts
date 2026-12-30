@@ -39,6 +39,16 @@ export const Connection = __t.object("Connection", {
 });
 export type Connection = __Infer<typeof Connection>;
 
+export const DebugLog = __t.object("DebugLog", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  at: __t.timestamp(),
+  client: __t.string(),
+  version: __t.string(),
+  log: __t.string(),
+});
+export type DebugLog = __Infer<typeof DebugLog>;
+
 export const DebugSetting = __t.object("DebugSetting", {
   id: __t.u8(),
   level: __t.u8(),
@@ -308,6 +318,25 @@ export const RenameShip = __t.object("RenameShip", {
 });
 export type RenameShip = __Infer<typeof RenameShip>;
 
+export const Report = __t.object("Report", {
+  id: __t.u64(),
+  at: __t.timestamp(),
+  get kind() {
+    return ReportKind;
+  },
+  text: __t.string(),
+  client: __t.string(),
+  version: __t.string(),
+});
+export type Report = __Infer<typeof Report>;
+
+// The tagged union or sum type for the algebraic type `ReportKind`.
+export const ReportKind = __t.enum("ReportKind", {
+  Bug: __t.unit(),
+  Suggestion: __t.unit(),
+});
+export type ReportKind = __Infer<typeof ReportKind>;
+
 export const Reserve = __t.object("Reserve", {
   slot: __t.u8(),
   hp: __t.f32(),
@@ -346,6 +375,15 @@ export const SellHull = __t.object("SellHull", {
   slot: __t.u8(),
 });
 export type SellHull = __Infer<typeof SellHull>;
+
+export const SentCount = __t.object("SentCount", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  player: __t.identity(),
+  reports: __t.u32(),
+  logs: __t.u32(),
+});
+export type SentCount = __Infer<typeof SentCount>;
 
 export const ServerInfo = __t.object("ServerInfo", {});
 export type ServerInfo = __Infer<typeof ServerInfo>;
