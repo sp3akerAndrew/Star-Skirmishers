@@ -1,4 +1,8 @@
-const cv=document.querySelector('canvas'),ctx=cv.getContext('2d')
+// Chrome can show the canvas without waiting for the rest of the page, so key presses are seen sooner.
+const cv=document.querySelector('canvas'),shown=cv.getContext('2d',{alpha:false,desynchronized:true})
+// Such a canvas would also show half drawn pictures, so each picture is made out of sight first.
+const direct=shown.getContextAttributes?.()?.desynchronized
+const ctx=direct?Object.assign(document.createElement('canvas'),{width:cv.width,height:cv.height}).getContext('2d'):shown
 ctx.imageSmoothingEnabled=false
 const white='#fff6dd',ice='#a6e4ff',cold='#519bc8',red='#ff603a',gold='#ffc54c',dark='#060b14',sky='#030529',edge='#415677'
 const glyphs ={
