@@ -974,9 +974,7 @@ impl Ui {
             // Small differences are made up by running slightly faster or slower. The smallest are left alone, for a
             // steady picture.
             let off = aim - f64::from(step);
-            self.accum += sec * (1.0 + if off.abs() < 4.0 { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) });
-            while self.accum >= DT {
-                self.accum -= DT;
+            for _ in 0..self.steps(sec * (1.0 + if off.abs() < 4.0 { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) })) {
                 f.mask = self.read_keys(0) & ((1 << ACTIONS) - 1);
                 self.pending.clear();
                 // The server has paused, or its news is held up. It would refuse keys from here on.

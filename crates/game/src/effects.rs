@@ -171,9 +171,10 @@ impl Ui {
     pub fn particle_art(&mut self) {
         for i in 0..self.particles.len() {
             let Particle { x, y, r, ink, left, .. } = self.particles[i];
-            let (x, y) = self.point(x, y);
+            let (x, y) = self.moving(x, y);
             self.c.alpha(left * 5.0);
             self.rect(x, y, r, r, ink);
+            self.c.restore();
         }
         self.c.alpha(1.0);
     }
@@ -186,7 +187,7 @@ impl Ui {
             b.left > 0.0
         });
         for b in &bursts {
-            let (x, y) = self.point(b.x, b.y);
+            let (x, y) = self.moving(b.x, b.y);
             self.c.alpha(b.left * 2.0);
             if let Some(m) = b.mass {
                 let (r, u) = ((25.0 + 10.0 * m) * z, 1.4 - b.left);
@@ -209,7 +210,7 @@ impl Ui {
                 self.c.circle(x, y, b.left * 45.0, ICE);
                 self.star(x, y, 12.0 * b.left, WHITE);
             }
-            self.c.alpha(1.0);
+            self.c.restore();
         }
         self.bursts = bursts;
     }

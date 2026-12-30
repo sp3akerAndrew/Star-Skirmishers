@@ -145,10 +145,14 @@ impl Ui {
             let b = wrap(v - y * (0.015 + i * 0.025), 360.0);
             let j = i + (t * 2.0 + u).sin() * 0.045;
             if j > 1.014 {
-                self.star(a, b, 1.0, rgb(0x4265a2));
+                let (x, y) = (self.c.settle(a), self.c.settle(b));
+                self.c.save();
+                self.c.translate(x, y);
+                self.star(0.0, 0.0, 1.0, rgb(0x4265a2));
+                self.c.restore();
             } else {
                 let ink = if j > 0.975 { WHITE } else if j > 0.91 { rgb(0x85b8e4) } else if j > 0.59 { rgb(0x2d4877) } else { rgb(0x101b34) };
-                self.rect(a, b, 1.0, 1.0, ink);
+                self.c.speck(a, b, 1.0, ink);
             }
         }
     }
@@ -302,13 +306,28 @@ impl Ui {
         (crate::canvas::round(270.0 + diff(x - c.x, W) * c.z), crate::canvas::round(180.0 + diff(y - c.y, H) * c.z))
     }
 
+    /// Like `point`, but what is drawn until the next `restore` moves in steps of the screen's own pixels. Only the whole
+    /// thing moves by that fraction, so its parts keep their places.
+    pub fn moving(&mut self, x: f64, y: f64) -> (f64, f64) {
+        let c = &self.camera;
+        let (ex, ey) = (270.0 + diff(x - c.x, W) * c.z, 180.0 + diff(y - c.y, H) * c.z);
+        let (px, py) = self.point(x, y);
+        self.c.save();
+        self.c.translate(self.c.settle(ex) - px, self.c.settle(ey) - py);
+        (px, py)
+    }
+
     fn pilot_art(&mut self, s: &Pilot, time: f64) {
         if s.exited {
             return;
         }
+        let at = self.moving(s.x, s.y);
+        self.pilot_art_at(s, at, time);
+        self.c.restore();
+    }
+    fn pilot_art_at(&mut self, s: &Pilot, (x, y): (f64, f64), time: f64) {
         let team = usize::from(s.team).min(1);
         let fac = self.faction[team];
-        let (x, y) = self.point(s.x, s.y);
         let (z, h, w) = (self.camera.z, s.cfg().h * self.camera.z, s.cfg().w * self.camera.z);
         if s.hidden() {
             let own = self.solo && s.team == 0;
@@ -521,23 +540,22 @@ impl Ui {
     pub fn paint_world(&mut self, g: &Game, mini: bool) {
         let z = self.camera.z;
         for b in &g.bodies {
-            let (x, y) = self.point(b.x, b.y);
+            let (x, y) = self.moving(b.x, b.y);
             let d = b.r * z * 2.0;
             let picture = if b.kind == PLANET && g.theme > 0 { 12 + g.theme } else { b.kind };
             let (squeeze, turn) = if b.heavy() { (1.0, 0.0) } else { (0.83, b.x / 200.0 + g.time * 0.13) };
             self.c.sprite(picture as usize, x, y, d, d * squeeze, turn);
+            self.c.restore();
         }
         for p in &g.shots {
-            let (x, y) = self.point(p.x, p.y);
-            self.c.save();
+            let (x, y) = self.moving(p.x, p.y);
             self.c.translate(x, y);
             self.c.rotate(p.vy.atan2(p.vx));
             self.shot_art(g, p, z);
             self.c.restore();
         }
         for l in &g.lines {
-            let (x, y) = self.point(l.x, l.y);
-            self.c.save();
+            let (x, y) = self.moving(l.x, l.y);
             self.c.translate(x, y);
             self.c.rotate(l.a);
             if let Some(spread) = l.spread {
@@ -565,13 +583,14 @@ impl Ui {
             self.c.restore();
         }
         for w in g.waves.iter().filter(|w| w.r > 0.0) {
-            let ((x, y), r) = (self.point(w.x, w.y), w.r * z);
+            let ((x, y), r) = (self.moving(w.x, w.y), w.r * z);
             if w.visual {
                 self.c.circle(x, y, r, RED);
             } else {
                 self.c.ring(x, y, r, (z * 12.0).max(2.0), rgba(0x307cee77));
                 self.c.ring(x, y, r, 2.0, ICE);
             }
+            self.c.restore();
         }
         for s in g.ships().filter(|s| s.hp > 0.0) {
             self.pilot_art(s, g.time);

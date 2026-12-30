@@ -1,7 +1,9 @@
 //! Draws the canvas of the game with WebGL 2: one texture, one list of triangles, one call.
 use game::canvas::{points_per_pixel, Canvas, Point, ATLAS, HEIGHT, UV, WIDTH};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes, WebGlUniformLocation};
+use web_sys::{
+    HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes, WebGlFramebuffer, WebGlRenderbuffer, WebGlUniformLocation,
+};
 
 const CORNERS: &str = "#version 300 es
 layout(location = 0) in vec2 at;
@@ -26,20 +28,32 @@ void main() {
     result = texture(art, place) * color;
 }";
 
+/// A setting of the canvas that web-sys has no name for.
+const LOW_DELAY: &str = "desynchronized";
+
 pub struct Gpu {
     gl: Gl,
     scale: WebGlUniformLocation,
     /// The size in pixels and the zoom that `scale` was made for.
     shown: (u32, u32, f64),
+    /// Where a picture is made before it goes to the screen, for a canvas that shows everything at once.
+    hidden: Option<(WebGlFramebuffer, WebGlRenderbuffer)>,
+}
+/// Nothing if the browser has no graphics card to use.
+fn context(target: &HtmlCanvasElement) -> Result<Option<Gl>, JsValue> {
+    let wanted = WebGlContextAttributes::new();
+    // The picture covers the page completely and needs no smoothing, because the shapes have soft edges of their own.
+    wanted.set_alpha(false);
+    wanted.set_antialias(false);
+    wanted.set_depth(false);
+    // The canvas goes to the screen without waiting for the rest of the page. Keys then show about 60 ms earlier.
+    js_sys::Reflect::set(&wanted, &LOW_DELAY.into(), &true.into())?;
+    wanted.set_fail_if_major_performance_caveat(true);
+    Ok(target.get_context_with_context_options("webgl2", &wanted)?.map(JsCast::unchecked_into))
 }
 impl Gpu {
-    pub fn new(target: &HtmlCanvasElement, canvas: &Canvas) -> Result<Gpu, JsValue> {
-        let wanted = WebGlContextAttributes::new();
-        // The picture covers the page completely and needs no smoothing, because the shapes have soft edges of their own.
-        wanted.set_alpha(false);
-        wanted.set_antialias(false);
-        wanted.set_depth(false);
-        let gl: Gl = target.get_context_with_context_options("webgl2", &wanted)?.ok_or("this browser has no WebGL 2")?.unchecked_into();
+    pub fn new(target: &HtmlCanvasElement, canvas: &Canvas) -> Result<Option<Gpu>, JsValue> {
+        let Some(gl) = context(target)? else { return Ok(None) };
 
         let program = gl.create_program().ok_or("no program")?;
         for (kind, source) in [(Gl::VERTEX_SHADER, CORNERS), (Gl::FRAGMENT_SHADER, PIXELS)] {
@@ -84,7 +98,14 @@ impl Gpu {
         gl.enable(Gl::BLEND);
         gl.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
         gl.clear_color(1.0 / 255.0, 2.0 / 255.0, 8.0 / 255.0, 1.0);
-        Ok(Gpu { gl, scale, shown: (0, 0, 0.0) })
+        // Such a canvas would also show half finished pictures.
+        let direct = gl.get_context_attributes().is_some_and(|a| js_sys::Reflect::get(&a, &LOW_DELAY.into()).is_ok_and(|v| v.is_truthy()));
+        let hidden = if direct { gl.create_framebuffer().zip(gl.create_renderbuffer()) } else { None };
+        if let Some((frame, pixels)) = &hidden {
+            gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(frame));
+            gl.bind_renderbuffer(Gl::RENDERBUFFER, Some(pixels));
+        }
+        Ok(Some(Gpu { gl, scale, shown: (0, 0, 0.0), hidden }))
     }
 
     /// Hands the triangles to the graphics card.
@@ -100,9 +121,21 @@ impl Gpu {
             let (w, h) = (f64::from(now.0), f64::from(now.1));
             let k = points_per_pixel((w, h), zoom);
             gl.viewport(0, 0, now.0 as i32, now.1 as i32);
+            if let Some((_, pixels)) = &self.hidden {
+                gl.renderbuffer_storage(Gl::RENDERBUFFER, Gl::RGBA8, now.0 as i32, now.1 as i32);
+                gl.framebuffer_renderbuffer(Gl::DRAW_FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::RENDERBUFFER, Some(pixels));
+            }
             gl.uniform2f(Some(&self.scale), (2.0 / (w * k)) as f32, (-2.0 / (h * k)) as f32);
         }
         gl.clear(Gl::COLOR_BUFFER_BIT);
         gl.draw_elements_with_i32(Gl::TRIANGLES, canvas.indices.len() as i32, Gl::UNSIGNED_INT, 0);
+        if let Some((frame, _)) = &self.hidden {
+            let (w, h) = (now.0 as i32, now.1 as i32);
+            gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, None);
+            gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, Gl::COLOR_BUFFER_BIT, Gl::NEAREST);
+            gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, Some(frame));
+            // Nothing else follows, so the graphics card should start now.
+            gl.flush();
+        }
     }
 }

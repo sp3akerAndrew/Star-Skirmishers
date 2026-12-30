@@ -1,10 +1,12 @@
 //! Star Skirmishers for the browser, without Bevy. The browser says when to draw the next picture, and between two
 //! pictures the input waits in a list.
 mod gpu;
+mod paint;
 
 use game::app::{Screen, Ui};
-use game::canvas::{from_window, WIDTH};
+use game::canvas::{from_window, points_per_pixel, WIDTH};
 use gpu::Gpu;
+use paint::Paint;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -102,13 +104,16 @@ fn start() -> Result<(), JsValue> {
     let lost = input.clone();
     on(&window, "blur", move |_: Event| lost.borrow_mut().push(Input::LostFocus))?;
     on(&target, "contextmenu", |e: Event| e.prevent_default())?;
-    let slow = Rc::new(Cell::new(false));
-    fit(&window, &target, false);
+
+    // The browser may take the graphics card away, for example when the computer sleeps.
+    let first = Gpu::new(&target, &ui.borrow().c)?;
+    let mut paint = if first.is_none() { Some(Paint::new(&target)?) } else { None };
+    let slow = Rc::new(Cell::new(paint.is_some()));
+    let gpu = Rc::new(RefCell::new(first));
+    fit(&window, &target, slow.get());
     let (w, t, s) = (window.clone(), target.clone(), slow.clone());
     on(&window, "resize", move |_: Event| fit(&w, &t, s.get()))?;
 
-    // The browser may take the graphics card away, for example when the computer sleeps.
-    let gpu = Rc::new(RefCell::new(Some(Gpu::new(&target, &ui.borrow().c)?)));
     let gone = gpu.clone();
     on(&target, "webglcontextlost", move |e: Event| {
         // Without this the browser would never give it back.
@@ -151,11 +156,13 @@ fn start() -> Result<(), JsValue> {
             slow.set(true);
             fit(&page, &target, true);
         }
+        let size = (target.width().into(), target.height().into());
+        ui.c.grain = points_per_pixel(size, zoom);
         let seconds = gap / 1000.0;
         ui.frame(seconds.clamp(0.0, 0.1));
         if restored.take() {
             match Gpu::new(&target, &ui.c) {
-                Ok(new) => drop(gpu.replace(Some(new))),
+                Ok(new) => drop(gpu.replace(new)),
                 Err(e) => console::error_1(&e),
             }
         }
@@ -164,6 +171,9 @@ fn start() -> Result<(), JsValue> {
             #[cfg(feature = "measure")]
             game::measure::lap(game::measure::Step::Mesh);
             gpu.draw(&ui.c, &target, ui.zoom());
+        }
+        if let Some(Err(e)) = paint.as_mut().map(|p| p.draw(&ui.c, &target, ui.zoom())) {
+            console::error_1(&e);
         }
         let over = ui.over_target();
         if over != hand {

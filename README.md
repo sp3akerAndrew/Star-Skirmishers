@@ -54,7 +54,9 @@ The desktop program is `cargo run -p client --profile web -j 4`. It makes its ow
 
 ## When keys seem late
 
-Add `?speed` to the address of the browser client. A box then shows the graphics card, the time between two pictures and the time from a key press to its picture. If the card is called SwiftShader or Microsoft Basic Render Driver, the browser draws without a graphics card, and WebGL is slow. The client then goes down to 1280x720 by itself, which helps only partly.
+Add `?speed` to the address of the browser client. A box then shows the graphics card, the time between two pictures and the time from a key press to its picture. If the card is called SwiftShader or Microsoft Basic Render Driver, the browser has no graphics card to use. The client then draws with the processor instead of WebGL, at 1280x720 (`paint.rs`).
+
+With a graphics card, the canvas goes to the screen without waiting for the rest of the page (`desynchronized` in `gpu.rs`). Measured on the real screen of a laptop with a Ryzen 5 3500U in Chrome, from sending the key to the turned ship: about 16 ms, instead of 77 ms without it and in the JavaScript version. Without a graphics card it is about 50 ms in both versions. The box cannot see this difference, because the browser reports the time of the page and not of the canvas. Such a canvas would also show half drawn pictures, so each picture is made out of sight first.
 
 ## Publishing
 

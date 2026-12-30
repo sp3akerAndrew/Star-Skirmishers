@@ -712,17 +712,26 @@ impl Ui {
             self.move_particles(sec);
         }
     }
+    /// How many steps of the rules to play for a picture after `sec` seconds. The time between two pictures varies a little,
+    /// and a remainder close to a full step would turn a steady 2, 2, 2 into 2, 1, 3, which looks like a stutter. So this
+    /// allows the clock to be off by up to half a step.
+    pub fn steps(&mut self, sec: f64) -> u32 {
+        self.accum += sec;
+        let usual = (sec / DT).round();
+        let rest = self.accum - usual * DT;
+        let steps = if (-0.5 * DT..1.5 * DT).contains(&rest) { usual } else { (self.accum / DT).floor().max(0.0) };
+        self.accum -= steps * DT;
+        steps as u32
+    }
     fn play(&mut self, sec: f64) {
         let Some(mut g) = self.game.take() else { return };
-        self.accum += sec;
         let mut lesson = None;
-        while self.accum >= DT {
+        for _ in 0..self.steps(sec) {
             let first = self.read_keys(0);
             #[cfg(feature = "measure")]
             let first = if self.bench.on { measure::lap(measure::Step::Effects); autopilot(&mut g, 0, 1) } else { first };
             let second = if self.solo { 0 } else { self.read_keys(1) };
             self.pending.clear();
-            self.accum -= DT;
             match self.mode {
                 Mode::Academy => lesson = self.train_step(&mut g, first),
                 Mode::Sandbox => {
@@ -1089,5 +1098,26 @@ pub fn item_ink(item: Item) -> Ink {
         shared::catalog::Kind::Weapon => WHITE,
         shared::catalog::Kind::Ability => ICE,
         shared::catalog::Kind::System => GOLD,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plays_the_same_number_of_steps_for_every_picture_of_a_steady_screen() {
+        let mut ui = Ui::new();
+        for (rate, steps) in [(60.0, 2), (59.94, 2), (120.0, 1), (240.0, 0)] {
+            ui.accum = 0.0;
+            let mut total = 0;
+            for i in 0..6000 {
+                // Browsers report times that are off by a fraction of a millisecond.
+                let n = ui.steps(1.0 / rate + [0.0002, -0.0003, 0.0001][i % 3]);
+                assert!(steps == 0 || n.abs_diff(steps) <= u32::from(rate == 59.94), "{n} steps at {rate}");
+                total += n;
+            }
+            assert!((f64::from(total) - 6000.0 * 120.0 / rate).abs() < 2.0, "{total} steps at {rate}");
+        }
     }
 }

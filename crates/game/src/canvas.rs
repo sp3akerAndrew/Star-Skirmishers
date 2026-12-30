@@ -159,18 +159,13 @@ impl Atlas {
         for (i, (bytes, [logo, weapons, missile])) in SHEETS.into_iter().enumerate() {
             let sheet = Sheet::read(bytes);
             for (id, part) in [(LOGO, logo), (WEAPONS, weapons), (MISSILE, missile)] {
-                // These have a black background, which becomes see-through here.
-                let clear = |[r, g, b, _]: [u8; 4]| {
-                    let a = r.max(g).max(b).max(1);
-                    let full = |v: u8| (u32::from(v) * 255 / u32::from(a)) as u8;
-                    [full(r), full(g), full(b), a]
-                };
-                // The logos only appear on dark panels, where all that is darker than the panel must not show.
+                // These have a black background with faint spots. They only appear on dark panels, where all that is darker
+                // than the panel must not show.
                 let lighter = |[r, g, b, _]: [u8; 4]| {
                     let over = r.saturating_sub(12).max(g.saturating_sub(25)).max(b.saturating_sub(40));
-                    [r, g, b, over.saturating_mul(6)]
+                    [r, g, b, over.saturating_sub(4).saturating_mul(6)]
                 };
-                parts.push((id + i, if id == LOGO { sheet.part(part).map(lighter) } else { sheet.part(part).map(clear) }));
+                parts.push((id + i, sheet.part(part).map(lighter)));
             }
         }
         parts.push((BLANK, Sheet { w: 4, h: 4, data: vec![255; 64] }));
@@ -257,6 +252,9 @@ pub struct Canvas {
     letters: [Option<u8>; 128],
     /// The sine and cosine of the corners of a circle, for each number of corners.
     circles: Vec<Vec<(f64, f64)>>,
+    /// The size of a pixel of the screen in points. Things that move stop at these, not at the larger pixels of the art,
+    /// which would make slow movement jerky. With 0 they stop at the pixels of the art, as in the JavaScript version.
+    pub grain: f64,
 }
 impl Canvas {
     pub fn new() -> Canvas {
@@ -268,6 +266,7 @@ impl Canvas {
             pose: Pose { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], alpha: 1.0, clip: None }, stack: Vec::new(), points: Vec::new(),
             indices: Vec::new(), atlas: Atlas::build(), letters,
             circles: (0..=CORNERS).map(|n| (0..n).map(|i| (TAU * i as f64 / n as f64).sin_cos()).collect()).collect(),
+            grain: 0.0,
         }
     }
     pub fn clear(&mut self) {
@@ -294,6 +293,11 @@ impl Canvas {
     pub fn rotate(&mut self, r: f64) {
         let ([a, b, c, d, e, f], (s, k)) = (self.pose.m, r.sin_cos());
         self.pose.m = [a * k + c * s, b * k + d * s, c * k - a * s, d * k - b * s, e, f];
+    }
+    /// The nearest place where a pixel of the screen starts, for something that moves along an axis of the canvas.
+    pub fn settle(&self, v: f64) -> f64 {
+        let pixel = self.grain / self.unit();
+        if pixel > 0.0 { round(v / pixel) * pixel } else { round(v) }
     }
     /// Everything after this is this opaque, until it changes again.
     pub fn alpha(&mut self, a: f64) {
@@ -386,6 +390,11 @@ impl Canvas {
         let (u, v) = self.blank();
         self.stamp(Region { x: u, y: v, w: 0.0, h: 0.0 }, [round(x), round(y), round(w), round(h)], ink);
     }
+    /// A small square that moves.
+    pub fn speck(&mut self, x: f64, y: f64, size: f64, ink: Ink) {
+        let (u, v) = self.blank();
+        self.stamp(Region { x: u, y: v, w: 0.0, h: 0.0 }, [self.settle(x), self.settle(y), size, size], ink);
+    }
     pub fn size(&self, picture: usize) -> (f64, f64) {
         let r = self.atlas.regions[picture];
         (r.w, r.h)
@@ -395,7 +404,9 @@ impl Canvas {
         self.save();
         self.translate(round(x), round(y));
         self.rotate(turn);
-        self.stamp(self.atlas.regions[picture], [-round(w / 2.0), -round(h / 2.0), round(w), round(h)], rgb(0xffffff));
+        // Whole sizes would make a ship grow in jumps while the view comes closer.
+        let area = if self.grain > 0.0 { [-w / 2.0, -h / 2.0, w, h] } else { [-round(w / 2.0), -round(h / 2.0), round(w), round(h)] };
+        self.stamp(self.atlas.regions[picture], area, rgb(0xffffff));
         self.restore();
     }
     pub fn picture(&mut self, picture: usize, part: Option<[f64; 4]>, to: [f64; 4]) {
