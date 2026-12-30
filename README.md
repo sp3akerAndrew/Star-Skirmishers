@@ -114,7 +114,7 @@ One online fight on a random map gave 3.6, 1.2 and 1.5 for the game in the brows
 
 The game's code in JavaScript only lists what to draw. The browser draws it afterwards, outside these steps, which only the last line of the first table shows. Bevy's numbers come from the `web` profile. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make its browser version faster. The version without Bevy uses the `light` profile.
 
-To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`.
+To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`. `NO_VSYNC=1` lets the desktop program draw more pictures than the screen shows.
 
 ## Verify
 

@@ -19,7 +19,7 @@ fn main() {
     let window = Window {
         title: "Star Skirmishers".into(),
         resolution: WindowResolution::new(1280, 720),
-        present_mode: PresentMode::AutoVsync,
+        present_mode: if cfg!(feature = "measure") && std::env::var_os("NO_VSYNC").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
         canvas: Some("#game".into()),
         fit_canvas_to_parent: true,
         prevent_default_event_handling: true,
