@@ -13,7 +13,8 @@ use wasm_bindgen::prelude::*;
 use web_sys::{console, Event, HtmlCanvasElement, KeyboardEvent, PointerEvent, Window};
 
 enum Input {
-    Key { code: String, down: bool, repeat: bool },
+    /// `at` is when the key moved, in milliseconds since the page was opened.
+    Key { code: String, down: bool, repeat: bool, at: f64 },
     Pointer { place: (f64, f64), click: bool },
     LostFocus,
 }
@@ -85,13 +86,18 @@ fn start() -> Result<(), JsValue> {
         let (ui, input) = (ui.clone(), input.clone());
         on(&window, kind, move |e: KeyboardEvent| {
             let code = e.code();
+            // Writing a report. Only Escape is for the game then.
+            let writing = e.target().is_some_and(|t| t.has_type::<web_sys::HtmlTextAreaElement>());
+            if writing && code != "Escape" {
+                return;
+            }
             // Shortcuts of the browser keep working, but not in a fight, where Control may be the key of a weapon.
             let fighting = ui.try_borrow().is_ok_and(|ui| ui.screen == Screen::Fight);
             let function = code.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
             if !function && (fighting || !(e.ctrl_key() || e.meta_key() || e.alt_key())) {
                 e.prevent_default();
             }
-            input.borrow_mut().push(Input::Key { code, down, repeat: e.repeat() });
+            input.borrow_mut().push(Input::Key { code, down, repeat: e.repeat(), at: e.time_stamp() });
         })?;
     }
     for (kind, down) in [("pointermove", false), ("pointerdown", true)] {
@@ -108,6 +114,7 @@ fn start() -> Result<(), JsValue> {
     // The browser may take the graphics card away, for example when the computer sleeps.
     let first = Gpu::new(&target, &ui.borrow().c)?;
     let mut paint = if first.is_none() { Some(Paint::new(&target)?) } else { None };
+    ui.borrow_mut().drawn_by = if paint.is_some() { "processor" } else { "webgl" };
     let slow = Rc::new(Cell::new(paint.is_some()));
     let gpu = Rc::new(RefCell::new(first));
     fit(&window, &target, slow.get());
@@ -138,8 +145,10 @@ fn start() -> Result<(), JsValue> {
         let zoom = ui.zoom();
         for event in input.take() {
             match event {
-                Input::Key { code, down: true, repeat } => ui.key_down(&code, repeat),
-                Input::Key { code, .. } => ui.key_up(&code),
+                Input::Key { code, down, repeat, at } => {
+                    ui.key_late = game::platform::now() * 1000.0 - at;
+                    if down { ui.key_down(&code, repeat) } else { ui.key_up(&code) }
+                }
                 Input::Pointer { place, click } => {
                     ui.mouse = from_window(place, (target.client_width().into(), target.client_height().into()), zoom);
                     if click {

@@ -17,9 +17,6 @@ mod web {
     pub fn seed() -> u64 {
         js_sys::Math::random().to_bits() ^ js_sys::Date::now().to_bits()
     }
-    pub fn date() -> String {
-        js_sys::Date::new_0().to_iso_string().into()
-    }
     /// The JavaScript game is on the same web site. It keeps the same things in another form, so the names must differ.
     fn own(key: &str) -> String {
         format!("rust-{key}")
@@ -43,22 +40,38 @@ mod web {
     pub fn option(name: &str) -> Option<String> {
         web_sys::UrlSearchParams::new_with_str(&window().location().search().ok()?).ok()?.get(name)
     }
-    pub fn save_file(name: &str, text: &str) {
-        let save = || -> Result<(), JsValue> {
-            let blob = web_sys::Blob::new_with_str_sequence(&js_sys::Array::of1(&text.into()))?;
-            let url = web_sys::Url::create_object_url_with_blob(&blob)?;
-            let link: web_sys::HtmlAnchorElement = window().document().ok_or("no page")?.create_element("a")?.unchecked_into();
-            link.set_href(&url);
-            link.set_download(name);
-            link.click();
-            web_sys::Url::revoke_object_url(&url)
-        };
-        let _ = save();
-    }
     /// Shows or hides the buttons for touch screens, which are part of the page.
     pub fn show_touch(on: bool) {
         if let Some(e) = window().document().and_then(|d| d.document_element()) {
             let _ = e.class_list().toggle_with_force("live", on);
+        }
+    }
+
+    /// The page has a real text box for reports, so that phones show a keyboard and pasting works.
+    fn text_box() -> Option<web_sys::HtmlTextAreaElement> {
+        window().document()?.get_element_by_id("report")?.dyn_into().ok()
+    }
+    pub fn show_box(on: bool) {
+        let Some(b) = text_box().filter(|b| b.hidden() == on) else { return };
+        b.set_hidden(!on);
+        if on {
+            focus_box();
+        } else if let Some(game) = window().document().and_then(|d| d.get_element_by_id("game")) {
+            // Keys go to the game again.
+            let _ = game.unchecked_into::<web_sys::HtmlElement>().focus();
+        }
+    }
+    pub fn focus_box() {
+        if let Some(b) = text_box() {
+            let _ = b.focus();
+        }
+    }
+    pub fn box_text() -> Option<String> {
+        text_box().map(|b| b.value())
+    }
+    pub fn clear_box() {
+        if let Some(b) = text_box() {
+            b.set_value("");
         }
     }
 
@@ -111,9 +124,6 @@ mod desktop {
     pub fn seed() -> u64 {
         since_1970().as_nanos() as u64
     }
-    pub fn date() -> String {
-        format!("{} seconds since 1970", since_1970().as_secs())
-    }
     fn file() -> Option<PathBuf> {
         // Tests must not touch the settings of the player.
         if cfg!(test) {
@@ -153,6 +163,13 @@ mod desktop {
         let _ = std::fs::write(name, text);
     }
     pub fn show_touch(_on: bool) {}
+    /// The program draws its own text box.
+    pub fn show_box(_on: bool) {}
+    pub fn focus_box() {}
+    pub fn clear_box() {}
+    pub fn box_text() -> Option<String> {
+        None
+    }
     pub fn touched() -> Vec<(u8, bool)> {
         Vec::new()
     }

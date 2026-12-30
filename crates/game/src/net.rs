@@ -247,3 +247,62 @@ fn finish<T>(inbox: &Shared<T>, ok: bool) {
         inbox.status = Status::Failed;
     }
 }
+
+pub const UNREACHABLE: &str = "COULD NOT REACH THE SERVER. TRY AGAIN.";
+/// What a player tells us, without a match.
+pub enum Message {
+    Bug(String),
+    Suggestion(String),
+    Log(String),
+}
+/// The server's answer, and the player that the server knows this program as.
+type Answered = (Result<(), String>, Option<String>);
+/// A message on its way.
+pub struct Posted(Arc<Mutex<(Option<Result<(), String>>, Option<String>)>>);
+impl Posted {
+    pub fn answer(&self) -> Option<Answered> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let result = state.0.take()?;
+        Some((result, state.1.take()))
+    }
+}
+/// Sends one message over a connection of its own, which also works while no match is open.
+pub fn post(uri: &str, database: &str, token: Option<String>, message: Message, client: String, version: String) -> Posted {
+    let state = Arc::new(Mutex::new((None, None)));
+    let (answered, ended) = (state.clone(), state.clone());
+    fn answer(state: &Mutex<(Option<Result<(), String>>, Option<String>)>, result: Result<(), String>) {
+        // Only the first one counts. The end of the connection comes after the answer.
+        state.lock().unwrap_or_else(|e| e.into_inner()).0.get_or_insert(result);
+    }
+    let builder = DbConnection::builder().with_uri(uri).with_database_name(database).with_token(token).on_connect(move |conn, _, token| {
+        answered.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(token.into());
+        let reply = move |ctx: &ReducerEventContext, result: Result<Result<(), String>, InternalError>| {
+            answer(&answered, result.unwrap_or_else(|_| Err(UNREACHABLE.into())));
+            let _ = ctx.disconnect();
+        };
+        let r = &conn.reducers;
+        let sent = match message {
+            Message::Bug(text) => r.send_report_then(ReportKind::Bug, text, client, version, reply),
+            Message::Suggestion(text) => r.send_report_then(ReportKind::Suggestion, text, client, version, reply),
+            Message::Log(log) => r.send_debug_log_then(client, version, log, reply),
+        };
+        if sent.is_err() {
+            let _ = conn.disconnect();
+        }
+    });
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(conn) = builder.build().await {
+            let _ = conn.run_async().await;
+        }
+        answer(&ended, Err(UNREACHABLE.into()));
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(move || {
+        if let Ok(conn) = builder.build() {
+            while conn.advance_one_message_blocking().is_ok() {}
+        }
+        answer(&ended, Err(UNREACHABLE.into()));
+    });
+    Posted(state)
+}

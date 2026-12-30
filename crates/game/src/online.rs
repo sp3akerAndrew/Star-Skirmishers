@@ -9,6 +9,7 @@ use crate::app::{character, Mode, Screen, Ui, ACTIONS};
 use crate::canvas::{rgb, rgba};
 use crate::draw::*;
 use crate::effects::{Effect, Wreck};
+use crate::feedback::Journal;
 use crate::module_bindings::{Ending, Phase};
 use crate::net::{Link, Mine, News, Request, Status};
 #[cfg(feature = "measure")]
@@ -26,8 +27,8 @@ use shared::MAX_LEAD;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-/// Off keeps the log and reports failed checks in it. "On screen" also shows the connection. "Full" also logs every picture.
-pub const DEBUG_NAMES: [&str; 3] = ["OFF", "ON SCREEN", "FULL"];
+/// "On screen" shows the connection during a fight.
+pub const DEBUG_NAMES: [&str; 2] = ["OFF", "ON SCREEN"];
 const CODE_LETTERS: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 5;
 const NAME_LENGTH: usize = 14;
@@ -52,28 +53,6 @@ pub enum Ask {
     /// Keys sent at this time. They do not keep the player from doing something else.
     Keys(f64),
     Goodbye,
-}
-
-/// The last minutes of online fights, kept in this program only. It can be saved as a file from the menu of an online
-/// match, to compare the keys that were pressed with the ones the server used.
-#[derive(Default)]
-struct Journal {
-    keys: Vec<Value>,
-    steps: Vec<Value>,
-    news: Vec<Value>,
-    events: Vec<Value>,
-    frames: Vec<Value>,
-}
-fn note(list: &mut Vec<Value>, entry: Value) {
-    let mut row = vec![json!((platform::now() * 10000.0).round() / 10.0)];
-    match entry {
-        Value::Array(all) => row.extend(all),
-        one => row.push(one),
-    }
-    list.push(Value::Array(row));
-    if list.len() > 30000 {
-        list.drain(..5000);
-    }
 }
 
 /// How far the picture still is from the simulation.
@@ -139,7 +118,8 @@ pub struct Online {
     /// Text being typed.
     entry: String,
     pub debug: u8,
-    journal: Journal,
+    /// When news was last written to the log.
+    noted: f64,
     failures: HashMap<&'static str, f64>,
     failed: Option<(f64, &'static str)>,
 }
@@ -149,8 +129,11 @@ impl Online {
         Online {
             link: None, status: Status::Off, error: String::new(), busy: false, key: String::new(), seat: 0, names: Default::default(),
             code: String::new(), forfeit_at: None, result: None, fight: None, delay: 0.0, measured: false, margin: 8.0, entry: String::new(),
-            debug: if debug < 3 { debug } else { 0 }, journal: Journal::default(), failures: HashMap::new(), failed: None,
+            debug: if debug > 0 { 1 } else { 0 }, noted: 0.0, failures: HashMap::new(), failed: None,
         }
+    }
+    pub fn seat(&self) -> u8 {
+        self.seat
     }
     fn mirror(&self, side: u8) -> u8 {
         side ^ self.seat
@@ -172,12 +155,12 @@ impl Online {
     }
 }
 
-fn server() -> (String, String) {
+pub fn server() -> (String, String) {
     (platform::option("server").unwrap_or(SERVER.into()), platform::option("db").unwrap_or(DATABASE.into()))
 }
 // One player per tab, so two windows on the same computer can play each other. A reload keeps the player. Servers do not
 // accept each other's players.
-fn token_key() -> String {
+pub fn token_key() -> String {
     format!("ss11-online-player{}", server().0)
 }
 fn saved_name() -> String {
@@ -295,7 +278,7 @@ impl Fight {
 
     fn play_keys(&mut self, step: u32, journal: &mut Journal) {
         if self.keys.get(&step.wrapping_sub(1)).copied().unwrap_or(0) != self.mask {
-            note(&mut journal.steps, json!([step, self.mask]));
+            journal.note("step", json!([step, self.mask]));
         }
         self.keys.insert(step, self.mask);
         self.batch.push(self.mask as u16);
@@ -366,27 +349,6 @@ impl Fight {
 impl Ui {
     // The log
 
-    fn logging(&self) -> bool {
-        self.mode == Mode::Online && matches!(self.screen, Screen::Launch | Screen::Fight)
-    }
-    /// `change` is 0 for released, 1 for pressed and 2 for still held although the game had let go of it. Only keys of
-    /// the game are kept.
-    pub fn log_key(&mut self, code: &str, change: u8) {
-        if !self.logging() {
-            return;
-        }
-        if let Some(k) = self.bindings.iter().find_map(|row| row.iter().position(|b| b == code)) {
-            note(&mut self.online.journal.keys, json!([k, change, format!("{:?}", self.screen)]));
-        }
-    }
-    pub fn log_event(&mut self, event: &[&str]) {
-        if self.logging() {
-            note(&mut self.online.journal.events, json!(event));
-            if self.online.debug > 1 {
-                log::info!("online: {}", event.join(", "));
-            }
-        }
-    }
     /// Checks something that must always be true. It only logs, at most once a second for each rule, and never stops the
     /// fight.
     fn ensure(&mut self, ok: bool, rule: &'static str, details: impl FnOnce() -> String) {
@@ -400,24 +362,8 @@ impl Ui {
         self.log_event(&["CHECK FAILED", rule, &details]);
         log::warn!("check failed: {rule} ({details})");
     }
-    pub fn save_journal(&mut self) {
-        let (o, j) = (&self.online, &self.online.journal);
-        let actions: [&str; ACTIONS] =
-            ["thrust", "left", "right", "weapon 1", "weapon 2", "weapon 3", "weapon 4", "ability 1", "ability 2", "jump", "ability 3"];
-        let about = json!({
-            "version": shared::VERSION, "saved": platform::date(), "now": platform::now() * 1000.0, "seat": o.seat, "code": o.code, "actions": actions,
-            "times": "All times are in milliseconds.",
-            "keys": "time, action, 0 released / 1 pressed / 2 held but ignored, screen",
-            "steps": "time, step, keys as bits. Only changes.",
-            "news": "time, server step, keys the server used for the step before, keys sent for it (null if none), steps played ahead, server time in seconds",
-            "events": "time, event, details",
-            "frames": "time, step, server step, x, y, angle, keys as bits, own beams, correction. Only at debug level FULL.",
-        });
-        let all = json!({ "about": about, "keys": j.keys, "steps": j.steps, "news": j.news, "events": j.events, "frames": j.frames });
-        platform::save_file("star-skirmishers-log.json", &all.to_string());
-    }
     pub fn next_debug(&mut self) {
-        self.online.debug = (self.online.debug + 1) % 3;
+        self.online.debug = 1 - self.online.debug;
         platform::store("ss11-debug", &self.online.debug.to_string());
     }
 
@@ -705,7 +651,11 @@ impl Ui {
         // Once keys have arrived they are played as sent. Late ones cost a few steps, so this points to the connection.
         self.ensure(good, "the server plays the keys that were sent", || format!("{step} {sent:?} {}", me.keys));
         let ahead = fight.step.map_or(0, |s| i64::from(s) - i64::from(step));
-        note(&mut self.online.journal.news, json!([step, me.keys, sent, ahead, row.sent]));
+        // All news would fill the log within a minute.
+        if !good || now - self.online.noted > 0.25 {
+            self.online.noted = now;
+            self.feedback.journal.note("news", json!([step, me.keys, sent, ahead, row.sent]));
+        }
         fight.keys = fight.keys.split_off(&step.saturating_sub(1));
 
         // The picture: a whole game of its own, with the reserves and the enemy as far as they are known.
@@ -964,7 +914,7 @@ impl Ui {
             if next > step && next - step <= MAX_LEAD {
                 // After a hitch in the picture, the keys held now stand in for the ones that were not read.
                 while step < next {
-                    f.play_keys(step, &mut self.online.journal);
+                    f.play_keys(step, &mut self.feedback.journal);
                     step += 1;
                 }
             } else if next != step || f.step.is_none() {
@@ -983,7 +933,7 @@ impl Ui {
                     self.log_event(&["held up", &step.to_string()]);
                     continue;
                 }
-                f.play_keys(step, &mut self.online.journal);
+                f.play_keys(step, &mut self.feedback.journal);
                 step += 1;
             }
             f.step = Some(step);
@@ -1001,14 +951,6 @@ impl Ui {
         self.show_fight(sec, effects);
         #[cfg(feature = "measure")]
         measure::lap(measure::Step::Simulation);
-        if self.online.debug > 1 {
-            if let (Some(f), Some(g)) = (&self.online.fight, &self.game) {
-                let (s, beams, slip) = (g.ship(0), g.lines.iter().filter(|l| l.owner == 0).count(), dist(f.slip[0].x, f.slip[0].y));
-                let tenth = |v: f64| (v * 10.0).round() / 10.0;
-                let row = json!([f.step, f.sight.step, tenth(s.x), tenth(s.y), (s.angle * 1000.0).round() / 1000.0, f.mask, beams, tenth(slip)]);
-                note(&mut self.online.journal.frames, row);
-            }
-        }
     }
     /// Looks for the complaints that players had: keys that stick, turns that stall and lasers that stay on.
     fn inspect_controls(&mut self, f: &mut Fight, now: f64) {
@@ -1166,7 +1108,6 @@ impl Ui {
         let name = self.online.names[0].clone();
         self.label(&name, 640.0, 370.0, ICE, 3.0);
         self.button("MAIN MENU", [424.0, 480.0, 432.0, 65.0], ICE, 3.0, |ui| ui.go(Screen::Home));
-        self.button("SAVE KEY LOG", [424.0, 570.0, 432.0, 44.0], PAPER, 2.0, Ui::save_journal);
     }
 
     /// Shown on top of whichever screen is open.

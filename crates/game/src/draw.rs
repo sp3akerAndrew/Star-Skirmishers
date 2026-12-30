@@ -270,6 +270,7 @@ impl Ui {
                 if to == Screen::Online { ui.open_online() } else { ui.go(to) }
             });
         }
+        self.feedback_menu();
         self.rect(0.0, 680.0, 1280.0, 40.0, rgb(0x030612));
         self.rect(30.0, 680.0, 1220.0, 2.0, PAPER);
         self.txt("2264", 39.0, 693.0, PAPER, 2.0);

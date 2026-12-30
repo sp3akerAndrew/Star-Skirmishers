@@ -80,7 +80,12 @@ fn input(
     for key in keys.read() {
         let name = code(key.key_code);
         match key.state {
-            ButtonState::Pressed => ui.key_down(&name, key.repeat),
+            ButtonState::Pressed => {
+                ui.key_down(&name, key.repeat);
+                if let Some(text) = &key.text {
+                    ui.type_text(text);
+                }
+            }
             ButtonState::Released => ui.key_up(&name),
         }
     }

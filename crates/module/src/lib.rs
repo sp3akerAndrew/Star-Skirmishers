@@ -2,6 +2,7 @@
 mod debug;
 mod fight;
 mod flow;
+mod reports;
 mod tables;
 #[cfg(test)]
 mod tests;

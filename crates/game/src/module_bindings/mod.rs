@@ -11,6 +11,7 @@ pub mod checkpoint_type;
 pub mod choose_replacement_reducer;
 pub mod connection_type;
 pub mod create_room_reducer;
+pub mod debug_log_type;
 pub mod debug_setting_type;
 pub mod ending_type;
 pub mod fight_timer_type;
@@ -27,11 +28,16 @@ pub mod next_skirmish_reducer;
 pub mod phase_type;
 pub mod pick_faction_reducer;
 pub mod pilot_input_type;
+pub mod report_kind_type;
+pub mod report_type;
 pub mod room_type;
 pub mod rules_info_type;
 pub mod seat_info_type;
 pub mod seat_type;
+pub mod send_debug_log_reducer;
 pub mod send_input_reducer;
+pub mod send_report_reducer;
+pub mod sender_type;
 pub mod server_info_table;
 pub mod snapshot_type;
 pub mod submit_fleet_reducer;
@@ -42,6 +48,7 @@ pub use checkpoint_type::Checkpoint;
 pub use choose_replacement_reducer::choose_replacement;
 pub use connection_type::Connection;
 pub use create_room_reducer::create_room;
+pub use debug_log_type::DebugLog;
 pub use debug_setting_type::DebugSetting;
 pub use ending_type::Ending;
 pub use fight_timer_type::FightTimer;
@@ -58,11 +65,16 @@ pub use next_skirmish_reducer::next_skirmish;
 pub use phase_type::Phase;
 pub use pick_faction_reducer::pick_faction;
 pub use pilot_input_type::PilotInput;
+pub use report_kind_type::ReportKind;
+pub use report_type::Report;
 pub use room_type::Room;
 pub use rules_info_type::RulesInfo;
 pub use seat_info_type::SeatInfo;
 pub use seat_type::Seat;
+pub use send_debug_log_reducer::send_debug_log;
 pub use send_input_reducer::send_input;
+pub use send_report_reducer::send_report;
+pub use sender_type::Sender;
 pub use server_info_table::*;
 pub use snapshot_type::Snapshot;
 pub use submit_fleet_reducer::submit_fleet;
@@ -93,9 +105,20 @@ pub enum Reducer {
     PickFaction {
         faction: u8,
     },
+    SendDebugLog {
+        client: String,
+        version: String,
+        log: String,
+    },
     SendInput {
         first: u32,
         keys: Vec<u16>,
+    },
+    SendReport {
+        kind: ReportKind,
+        text: String,
+        client: String,
+        version: String,
     },
     SubmitFleet {
         edits: Vec<u8>,
@@ -117,7 +140,9 @@ impl __sdk::Reducer for Reducer {
             Reducer::LeaveMatch => "leave_match",
             Reducer::NextSkirmish => "next_skirmish",
             Reducer::PickFaction { .. } => "pick_faction",
+            Reducer::SendDebugLog { .. } => "send_debug_log",
             Reducer::SendInput { .. } => "send_input",
+            Reducer::SendReport { .. } => "send_report",
             Reducer::SubmitFleet { .. } => "submit_fleet",
             Reducer::Unready => "unready",
             _ => unreachable!(),
@@ -155,12 +180,32 @@ impl __sdk::Reducer for Reducer {
                     faction: faction.clone(),
                 })
             }
+            Reducer::SendDebugLog {
+                client,
+                version,
+                log,
+            } => __sats::bsatn::to_vec(&send_debug_log_reducer::SendDebugLogArgs {
+                client: client.clone(),
+                version: version.clone(),
+                log: log.clone(),
+            }),
             Reducer::SendInput { first, keys } => {
                 __sats::bsatn::to_vec(&send_input_reducer::SendInputArgs {
                     first: first.clone(),
                     keys: keys.clone(),
                 })
             }
+            Reducer::SendReport {
+                kind,
+                text,
+                client,
+                version,
+            } => __sats::bsatn::to_vec(&send_report_reducer::SendReportArgs {
+                kind: kind.clone(),
+                text: text.clone(),
+                client: client.clone(),
+                version: version.clone(),
+            }),
             Reducer::SubmitFleet { edits, lead } => {
                 __sats::bsatn::to_vec(&submit_fleet_reducer::SubmitFleetArgs {
                     edits: edits.clone(),

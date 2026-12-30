@@ -3,6 +3,7 @@
 //! because the server refuses players who have other rules.
 use crate::fight::fight_tick;
 use crate::away_too_long;
+use crate::reports::{forget_log, forget_sender, ReportKind};
 use shared::fleet::Fleet;
 use spacetimedb::{table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Timestamp};
 
@@ -158,6 +159,46 @@ pub struct DebugSetting {
     #[primary_key]
     pub id: u8,
     pub level: u8,
+}
+
+/// What a player wrote to us.
+#[table(accessor = report)]
+pub struct Report {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub at: Timestamp,
+    pub kind: ReportKind,
+    pub text: String,
+    pub client: String,
+    pub version: String,
+}
+/// The log of one fight, as JSON, from a player who allows it. The row deletes itself after 30 days.
+#[table(accessor = debug_log, scheduled(forget_log))]
+pub struct DebugLog {
+    #[primary_key]
+    #[auto_inc]
+    pub scheduled_id: u64,
+    pub scheduled_at: ScheduleAt,
+    #[index(btree)]
+    pub at: Timestamp,
+    pub client: String,
+    pub version: String,
+    pub log: String,
+}
+/// How much a player has sent since the first message. The row deletes itself an hour after that one, and nothing
+/// connects it to what was sent.
+#[table(accessor = sender, scheduled(forget_sender))]
+pub struct Sender {
+    #[primary_key]
+    #[auto_inc]
+    pub scheduled_id: u64,
+    pub scheduled_at: ScheduleAt,
+    #[unique]
+    pub player: Identity,
+    pub reports: u32,
+    pub logs: u32,
 }
 
 /// Both seats of a room, or only the one that is taken, in order of side.

@@ -24,8 +24,7 @@ wasm-bindgen = "=0.2.131"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
-    "Window", "Document", "Element", "HtmlElement", "HtmlAnchorElement", "Storage", "Performance", "Location", "Blob", "BlobPropertyBag",
-    "Url", "UrlSearchParams", "DomTokenList", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioParam", "AudioNode",
+    "Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "Storage", "Performance", "Location", "UrlSearchParams", "DomTokenList", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioParam", "AudioNode",
     "AudioDestinationNode", "AudioScheduledSourceNode", "OscillatorNode", "OscillatorType", "GainNode", "AudioBuffer",
     "AudioBufferSourceNode", "BiquadFilterNode", "BiquadFilterType",
 ] }

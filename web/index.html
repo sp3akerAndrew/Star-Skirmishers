@@ -11,9 +11,12 @@ canvas{display:block;width:100%;height:100%;outline:none}
 #touch button:active{background:#ef6737}
 @media (pointer:coarse){.live #touch{display:flex}}
 @media (orientation:portrait){main{width:100vw}.live #touch{bottom:-32%;width:100%}}
+#report{position:absolute;left:14.84%;top:37.22%;width:70.31%;height:32.78%;padding:1.2%;resize:none;border:1px solid #a7e4ff;outline:none;background:#060b14;color:#fff;font:max(16px,1.7vmin) monospace;touch-action:auto;user-select:text;-webkit-user-select:text}
+#report[hidden]{display:none}
 #status{position:absolute;inset:40% 0;text-align:center;letter-spacing:4px;pointer-events:none}
 </style>
 <main><div id="view"><canvas id="game" width="1280" height="720" tabindex="0" aria-label="Star Skirmishers. Choose Local Play or Tutorial. Press Tab for controls."></canvas></div>
+<textarea id="report" maxlength="1000" hidden aria-label="Your bug report or suggestion" placeholder="What happened, or what would you like to see?"></textarea>
 <div id="status">STAR SKIRMISHERS &nbsp; / &nbsp; LOADING</div>
 <div id="touch"><div><button data-k="1">◀</button><button data-k="0">▲</button><button data-k="2">▶</button></div><div><button data-k="3">W1</button><button data-k="4">W2</button><button data-k="5">W3</button><button data-k="6">W4</button><button data-k="7">A1</button><button data-k="8">A2</button><button data-k="10">A3</button><button data-k="9">J</button></div></div>
 </main>

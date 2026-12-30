@@ -5,6 +5,7 @@ mod bay;
 pub mod canvas;
 mod draw;
 mod effects;
+mod feedback;
 #[cfg(feature = "measure")]
 pub mod measure;
 #[cfg(not(target_arch = "wasm32"))]

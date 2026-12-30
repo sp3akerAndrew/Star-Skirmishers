@@ -58,6 +58,19 @@ Add `?speed` to the address of the browser client. A box then shows the graphics
 
 With a graphics card, the canvas goes to the screen without waiting for the rest of the page (`desynchronized` in `gpu.rs`). Measured on the real screen of a laptop with a Ryzen 5 3500U in Chrome, from sending the key to the turned ship: about 16 ms, instead of 77 ms without it and in the JavaScript version. Without a graphics card it is about 50 ms in both versions. The box cannot see this difference, because the browser reports the time of the page and not of the canvas. Such a canvas would also show half drawn pictures, so each picture is made out of sight first.
 
+## Reports and debug logs
+
+The main menu has "Bugs + suggestions" and the switch "Allow debug logging", which is off at first. While it is on, the client keeps a log of each fight, online or on this device, and sends it when the fight ends. The log holds the keys by what they do, turns, picture times and the steps of the server. It holds no pilot names, no room code and no typed text. Practice and lessons are not logged.
+
+Both go to private tables, which only the owner of the database can read:
+
+```powershell
+spacetime sql star-skirmishers-rust --server maincloud "select id, at, kind, text, client, version from report"
+spacetime sql star-skirmishers-rust --server maincloud "select at, client, version, log from debug_log"
+```
+
+A row does not say who sent it. `sender` counts what each player sent, for the limits in `reports.rs`, and forgets it after an hour. Logs are deleted after 30 days.
+
 ## Publishing
 
 Only do this while nobody plays. Clients with other rules than the server are refused, so publish the server and the page one right after the other.

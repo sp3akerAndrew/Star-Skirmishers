@@ -1,5 +1,6 @@
 //! The tests of the JavaScript module, for this one. Each call is its own transaction, as it would be from a client.
 use crate::fight::{fight_tick, forget_fights};
+use crate::reports::{send_debug_log, send_report, ReportKind};
 use crate::tables::*;
 use crate::*;
 use shared::catalog::Item::{self, *};
@@ -741,4 +742,44 @@ fn ends_a_match_whose_saved_fight_cannot_be_read() {
     s.steps(4);
     assert_eq!((s.room(ANN).phase, s.room(ANN).winner), (Phase::Over, None));
     s.no_fight_left();
+}
+
+#[test]
+fn keeps_reports_and_logs_within_limits() {
+    let s = Server::new();
+    let report = |p, text: &str| s.call(p, |c| send_report(c, ReportKind::Bug, text.into(), "browser".into(), "1".into()));
+    let log = |p, text: String| s.call(p, |c| send_debug_log(c, "browser".into(), "1".into(), text));
+    assert!(report(ANN, " \n ").is_err());
+    assert!(report(ANN, &"\u{e9}".repeat(1001)).is_err());
+    report(ANN, " A\u{1b}[2J\nB ").unwrap();
+    assert_eq!(s.0.db.report().iter().next().unwrap().text, "A[2J\nB");
+    for _ in 1..5 {
+        report(ANN, &"\u{e9}".repeat(1000)).unwrap();
+    }
+    assert!(report(ANN, "one more").is_err());
+    report(BOB, "another player").unwrap();
+    for bad in [String::new(), "x".repeat(64 * 1024 + 1), "\u{1b}[2J".into()] {
+        assert!(log(ANN, bad).is_err());
+    }
+    for _ in 0..20 {
+        log(ANN, "x".repeat(64 * 1024)).unwrap();
+    }
+    assert!(log(ANN, "x".into()).is_err());
+    assert_eq!((s.0.db.report().count(), s.0.db.debug_log().count()), (6, 20));
+    // Players cannot call what the server calls when a row's time has come.
+    let row = s.0.db.sender().iter().next().unwrap();
+    assert!(s.call(ANN, |c| crate::reports::forget_sender(c, row)).is_err());
+}
+#[test]
+fn limits_what_all_players_send_together() {
+    let s = Server::new();
+    let send = |n: u128| {
+        let payload = format!(r#"{{"iss":"test","sub":"crowd{n}"}}"#);
+        let auth = TestAuth::from_jwt_payload(payload, ConnectionId::from_u128(n)).unwrap();
+        s.0.with_reducer_tx(auth, |c| send_report(c, ReportKind::Suggestion, "more ships".into(), "browser".into(), "1".into()))
+    };
+    for n in 10..70 {
+        send(n).unwrap();
+    }
+    assert!(send(100).is_err());
 }

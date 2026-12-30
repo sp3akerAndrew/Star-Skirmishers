@@ -2,6 +2,7 @@
 use crate::canvas::{rgb, Canvas, Ink};
 use crate::draw::*;
 use crate::effects::{Burst, Effect, Particle};
+use crate::feedback::Feedback;
 #[cfg(feature = "measure")]
 use crate::measure;
 use crate::modes::{Preferences, Setup};
@@ -19,7 +20,7 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home, Local, Skill, Modes, Config, Academy, Lesson, Settings, Guide, Controls, Choose, Bay, Deploy, Pass, Ready, ResumeReady, Launch,
-    Fight, Results, Pause, Quit, Online, Pilot, Code, Lobby, Waiting, Over,
+    Fight, Results, Pause, Quit, Online, Pilot, Code, Lobby, Waiting, Over, Report,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -129,6 +130,11 @@ pub struct Ui {
     pub capture: Option<(usize, usize)>,
 
     pub online: Online,
+    pub feedback: Feedback,
+    /// How long the key that is being handled has waited, in milliseconds, if the client knows.
+    pub key_late: f64,
+    /// How the client draws, for the log.
+    pub drawn_by: &'static str,
     #[cfg(feature = "measure")]
     pub bench: crate::measure::Bench,
 }
@@ -177,7 +183,7 @@ impl Ui {
             intel: Default::default(), bay: crate::bay::Bay::new(), training: Training::default(), completed: crate::training::completed(),
             demo: None, particles: Vec::new(), bursts: Vec::new(), rumble: 0.0, camera: Camera { x: 0.0, y: 0.0, z: 1.0, fresh: true },
             hazards: Hazards::default(), extra_keys: spare_keys(&bindings), bindings, keys: HashSet::new(), pending: HashSet::new(),
-            pressed: HashSet::new(), capture: None, online: Online::new(),
+            pressed: HashSet::new(), capture: None, online: Online::new(), feedback: Feedback::new(), key_late: 0.0, drawn_by: "",
             #[cfg(feature = "measure")]
             bench: Default::default(),
         }
@@ -198,6 +204,7 @@ impl Ui {
 
     /// Opens another screen.
     pub fn go(&mut self, next: Screen) {
+        self.end_log(next);
         if matches!(next, Screen::Launch | Screen::Home) || next == Screen::Fight && self.screen != Screen::Pause {
             self.bursts.clear();
             self.rumble = 0.0;
@@ -223,6 +230,7 @@ impl Ui {
             self.keys.clone_from(&self.pressed);
         }
         platform::show_touch(next == Screen::Fight && self.solo);
+        platform::show_box(next == Screen::Report);
     }
 
     // Keys
@@ -329,6 +337,9 @@ impl Ui {
         }
     }
     fn key_action(&mut self, code: &str) {
+        if self.screen == Screen::Report {
+            return self.report_key(code);
+        }
         if self.screen == Screen::Bay && self.bay_name_key(code) {
             return;
         }
@@ -674,9 +685,11 @@ impl Ui {
         #[cfg(feature = "measure")]
         self.bench_frame();
         self.poll_online();
+        self.poll_feedback();
         #[cfg(feature = "measure")]
         measure::lap(measure::Step::Network);
         self.tick(sec);
+        self.log_picture(sec);
         #[cfg(feature = "measure")]
         measure::lap(measure::Step::Effects);
         self.draw(sec);
@@ -690,6 +703,7 @@ impl Ui {
         serde_json::json!({
             "mode": format!("{:?}", self.mode), "screen": format!("{:?}", self.screen), "ships": ships, "winner": self.winner, "record": self.record,
             "slot": self.bay.ship, "credits": self.fleets.first().map(|f| f.cash), "particles": self.particles.len(), "online": self.online.state(),
+            "feedback": self.feedback.state(),
         })
     }
     pub fn tick(&mut self, mut sec: f64) {
@@ -815,6 +829,7 @@ impl Ui {
             Screen::Lobby => self.lobby_view(),
             Screen::Waiting => self.waiting_view(),
             Screen::Over => self.over_view(),
+            Screen::Report => self.report_view(),
         }
         if !matches!(self.screen, Screen::Controls | Screen::Home) {
             let (x, y) = if self.screen == Screen::Fight { (1090.0, 682.0) } else { (1086.0, 687.0) };
@@ -1064,9 +1079,8 @@ impl Ui {
         self.sound_button([424.0, 391.0, 432.0, 62.0], 3.0);
         self.button("QUIT MATCH", [424.0, 480.0, 432.0, 62.0], PAPER, 3.0, |ui| ui.go(Screen::Quit));
         if online {
-            self.button("SAVE KEY LOG", [424.0, 556.0, 208.0, 40.0], PAPER, 2.0, Ui::save_journal);
             let text = format!("DEBUG {}", crate::online::DEBUG_NAMES[self.online.debug as usize]);
-            self.button(&text, [648.0, 556.0, 208.0, 40.0], PAPER, 2.0, Ui::next_debug);
+            self.button(&text, [424.0, 556.0, 432.0, 40.0], PAPER, 2.0, Ui::next_debug);
         }
         self.label("ESC  RESUME     TAB  CONTROLS     M  SOUND", 640.0, 608.0, DIM, 2.0);
     }
