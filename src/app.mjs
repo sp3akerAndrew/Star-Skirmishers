@@ -467,9 +467,10 @@ function draw(sec){
 }
 
 function loop(time){
-  if(time-previous>50)logEvent('slow picture',Math.round(time-previous))
+  const began=performance.now(),gap=time-previous
+  if(gap>50)logEvent('slow picture',Math.round(gap))
   const sec=Math.min(.1,Math.max(0,(time-previous)/1000))
-  previous=time;clock+=sec;tick(sec);draw(sec);requestAnimationFrame(loop)
+  previous=time;clock+=sec;tick(sec);draw(sec);measurePicture(gap,began);requestAnimationFrame(loop)
 }
 displaySize()
 document.querySelector('#status').remove()

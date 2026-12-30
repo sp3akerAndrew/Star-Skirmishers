@@ -77,7 +77,7 @@ function onlineConnect(){
   online.link?.close()
   online.status='connecting';online.error=''
   online.link=spacetime.connect({...onlineServer,token:onlineToken(),onToken:onlineToken,onChange:onlineSync,
-    onStatus:status=>{online.status=status;if(status==='failed'){online.link.close();online.link=null;if(online.key){online.key='';mode='online';go('online')}}}})
+    onStatus:status=>{if(status==='lost'&&online.status==='ready'&&measuring())lag.lost++;online.status=status;if(status==='failed'){online.link.close();online.link=null;if(online.key){online.key='';mode='online';go('online')}}}})
 }
 function closeOnline(){
   const link=online.link
@@ -404,6 +404,7 @@ function onlineFight(sec){
       const keys=online.batch.splice(0,60)
       online.link.call('sendInput',{from:online.step-online.batch.length-keys.length,keys}).then(()=>{
         // Like the server's clock: a delay in passing says little about the usual one.
+        measure('connection',performance.now()-now)
         const took=Math.min(500,performance.now()-now),usual=online.delay
         if(!usual)online.measured=true
         online.delay=!usual?took:usual+(took-usual)*(took<usual?.2:.01)
