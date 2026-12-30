@@ -60,7 +60,7 @@ With a graphics card, the canvas goes to the screen without waiting for the rest
 
 ## Reports and debug logs
 
-The main menu has "Bugs + suggestions" and the switch "Allow debug logging", which is off at first. While it is on, the client keeps a log of each fight, online or on this device, and sends it when the fight ends. The log holds the keys by what they do, turns, picture times and the steps of the server. It holds no pilot names, no room code and no typed text. Practice and lessons are not logged.
+The main menu has "Bugs + suggestions" and the switch "Allow debug logging", which is off at first. While it is on, the client keeps a log of each fight, online or on this device, and sends it when the fight ends. The log holds the keys by what they do, turns, picture times and the steps of the server. To find lag, it also sums up the time between pictures, from a key press to its picture and of the round trips to the server, and names the browser with its main version, the system, the rate of the screen, and whether a graphics chip and the direct canvas are in use. It holds no pilot names, no room code and no typed text. The JavaScript version uses the same names. Practice and lessons are not logged.
 
 Both go to private tables, which only the owner of the database can read:
 

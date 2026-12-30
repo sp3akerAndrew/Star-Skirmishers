@@ -114,7 +114,8 @@ fn start() -> Result<(), JsValue> {
     // The browser may take the graphics card away, for example when the computer sleeps.
     let first = Gpu::new(&target, &ui.borrow().c)?;
     let mut paint = if first.is_none() { Some(Paint::new(&target)?) } else { None };
-    ui.borrow_mut().drawn_by = if paint.is_some() { "processor" } else { "webgl" };
+    ui.borrow_mut().graphics_chip = paint.is_none();
+    ui.borrow_mut().direct = first.as_ref().is_some_and(|g| g.direct);
     let slow = Rc::new(Cell::new(paint.is_some()));
     let gpu = Rc::new(RefCell::new(first));
     fit(&window, &target, slow.get());
@@ -142,6 +143,7 @@ fn start() -> Result<(), JsValue> {
             let _ = page.request_animation_frame(call.as_ref().unchecked_ref());
         }
         let mut ui = ui.borrow_mut();
+        let began = game::platform::now() * 1000.0;
         let zoom = ui.zoom();
         for event in input.take() {
             match event {
@@ -184,6 +186,7 @@ fn start() -> Result<(), JsValue> {
         if let Some(Err(e)) = paint.as_mut().map(|p| p.draw(&ui.c, &target, ui.zoom())) {
             console::error_1(&e);
         }
+        ui.picture_drawn(gap, began);
         let over = ui.over_target();
         if over != hand {
             hand = over;

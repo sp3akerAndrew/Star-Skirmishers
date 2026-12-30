@@ -117,8 +117,10 @@ fn picture(
     mut commands: Commands,
     mut shown: Local<(f64, bool)>,
 ) {
+    let began = game::platform::now() * 1000.0;
     ui.frame(time.delta_secs_f64().min(0.1));
     show::show(&ui.c, &screen, &mut meshes);
+    ui.picture_drawn(time.delta_secs_f64() * 1000.0, began);
     let now = (ui.zoom(), ui.over_target());
     if now.0 != shown.0 {
         **view = show::projection(now.0);

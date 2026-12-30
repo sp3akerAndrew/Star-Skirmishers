@@ -133,8 +133,10 @@ pub struct Ui {
     pub feedback: Feedback,
     /// How long the key that is being handled has waited, in milliseconds, if the client knows.
     pub key_late: f64,
-    /// How the client draws, for the log.
-    pub drawn_by: &'static str,
+    /// Whether a graphics chip draws the pictures, for the log.
+    pub graphics_chip: bool,
+    /// Whether pictures go to the screen without waiting for the rest of the page.
+    pub direct: bool,
     #[cfg(feature = "measure")]
     pub bench: crate::measure::Bench,
 }
@@ -183,7 +185,7 @@ impl Ui {
             intel: Default::default(), bay: crate::bay::Bay::new(), training: Training::default(), completed: crate::training::completed(),
             demo: None, particles: Vec::new(), bursts: Vec::new(), rumble: 0.0, camera: Camera { x: 0.0, y: 0.0, z: 1.0, fresh: true },
             hazards: Hazards::default(), extra_keys: spare_keys(&bindings), bindings, keys: HashSet::new(), pending: HashSet::new(),
-            pressed: HashSet::new(), capture: None, online: Online::new(), feedback: Feedback::new(), key_late: 0.0, drawn_by: "",
+            pressed: HashSet::new(), capture: None, online: Online::new(), feedback: Feedback::new(), key_late: 0.0, graphics_chip: true, direct: false,
             #[cfg(feature = "measure")]
             bench: Default::default(),
         }

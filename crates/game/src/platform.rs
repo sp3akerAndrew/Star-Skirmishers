@@ -17,6 +17,11 @@ mod web {
     pub fn seed() -> u64 {
         js_sys::Math::random().to_bits() ^ js_sys::Date::now().to_bits()
     }
+    /// The browser with its main version, and the system. No more than that, because the log is anonymous.
+    pub fn browser() -> (String, &'static str) {
+        let agent = window().navigator().user_agent().unwrap_or_default();
+        super::name_browser(&agent)
+    }
     /// The JavaScript game is on the same web site. It keeps the same things in another form, so the names must differ.
     fn own(key: &str) -> String {
         format!("rust-{key}")
@@ -124,6 +129,9 @@ mod desktop {
     pub fn seed() -> u64 {
         since_1970().as_nanos() as u64
     }
+    pub fn browser() -> (String, &'static str) {
+        ("none".into(), match std::env::consts::OS { "windows" => "Windows", "macos" => "macOS", "linux" => "Linux", "android" => "Android", "ios" => "iOS", _ => "other" })
+    }
     fn file() -> Option<PathBuf> {
         // Tests must not touch the settings of the player.
         if cfg!(test) {
@@ -179,6 +187,31 @@ mod desktop {
         std::process::exit(0);
     }
     pub fn publish_state(_text: impl FnOnce() -> String) {}
+}
+
+/// The name and main version of a browser, and its system, from what it calls itself.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn name_browser(agent: &str) -> (String, &'static str) {
+    // Most browsers also claim to be Chrome or Safari, so those come last.
+    let names = [("Edg", "Edge"), ("OPR", "Opera"), ("SamsungBrowser", "Samsung"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"), ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Version", "Safari")];
+    let find = |mark: &str| {
+        let rest = agent.split_once(&format!("{mark}/"))?.1;
+        Some(rest.chars().take_while(char::is_ascii_digit).take(4).collect::<String>())
+    };
+    let browser = names.iter().find_map(|(mark, name)| Some(format!("{name} {}", find(mark)?))).unwrap_or("other".into());
+    // Android also says Linux, and phones from Apple also say Mac.
+    let systems = [("Android", "Android"), ("iPhone", "iOS"), ("iPad", "iOS"), ("Windows", "Windows"), ("CrOS", "ChromeOS"), ("Mac OS", "macOS"), ("Linux", "Linux")];
+    (browser, systems.iter().find(|s| agent.contains(s.0)).map_or("other", |s| s.1))
+}
+#[cfg(test)]
+#[test]
+fn names_browsers() {
+    let on = |t: &str| name_browser(t);
+    assert_eq!(on("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"), ("Chrome 143".into(), "Windows"));
+    assert_eq!(on("Mozilla/5.0 (Windows NT 10.0) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"), ("Edge 143".into(), "Windows"));
+    assert_eq!(on("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Version/19.0 Mobile/15E148 Safari/604.1"), ("Safari 19".into(), "iOS"));
+    assert_eq!(on("Mozilla/5.0 (Android 16; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0"), ("Firefox 140".into(), "Android"));
+    assert_eq!(on("something else"), ("other".into(), "other"));
 }
 
 /// A random number from 0 to 1, for things that do not matter to the rules.

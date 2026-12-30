@@ -38,6 +38,8 @@ pub struct Gpu {
     shown: (u32, u32, f64),
     /// Where a picture is made before it goes to the screen, for a canvas that shows everything at once.
     hidden: Option<(WebGlFramebuffer, WebGlRenderbuffer)>,
+    /// Whether pictures go to the screen without waiting for the rest of the page.
+    pub direct: bool,
 }
 /// Nothing if the browser has no graphics card to use.
 fn context(target: &HtmlCanvasElement) -> Result<Option<Gl>, JsValue> {
@@ -105,7 +107,7 @@ impl Gpu {
             gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(frame));
             gl.bind_renderbuffer(Gl::RENDERBUFFER, Some(pixels));
         }
-        Ok(Some(Gpu { gl, scale, shown: (0, 0, 0.0), hidden }))
+        Ok(Some(Gpu { gl, scale, shown: (0, 0, 0.0), hidden, direct }))
     }
 
     /// Hands the triangles to the graphics card.

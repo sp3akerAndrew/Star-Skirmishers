@@ -74,8 +74,81 @@ struct Pictures {
     worst: f64,
     slow: u32,
 }
+/// How often a time in milliseconds came up, in steps of one. This takes the same room for a long fight as for a short one.
+#[derive(Default)]
+struct Spread {
+    counts: Vec<u32>,
+    all: u32,
+}
+impl Spread {
+    /// Longer times come from a hidden window or a sleeping computer.
+    const MOST: usize = 1000;
+    fn add(&mut self, ms: f64) {
+        let ms = ms.max(0.0).round() as usize;
+        if ms > Self::MOST {
+            return;
+        }
+        self.counts.resize(Self::MOST + 1, 0);
+        self.counts[ms] += 1;
+        self.all += 1;
+    }
+    /// The time that this share of all times does not exceed.
+    fn at(&self, share: f64) -> usize {
+        let mut left = (f64::from(self.all) * share).ceil().max(1.0) as u32;
+        self.counts.iter().position(|n| { let found = *n >= left; left = left.saturating_sub(*n); found }).unwrap_or(0)
+    }
+    fn over(&self, ms: usize) -> u32 {
+        self.counts.iter().skip(ms + 1).sum()
+    }
+    fn summary(&self) -> Value {
+        if self.all == 0 {
+            return Value::Null;
+        }
+        json!({ "count": self.all, "usual": self.at(0.5), "slow": self.at(0.95), "worst": self.at(1.0) })
+    }
+}
+/// What helps to find out why a game felt slow.
+#[derive(Default)]
+struct Lag {
+    pictures: Spread,
+    keys: Spread,
+    draw: Spread,
+    connection: Spread,
+    lost: u32,
+    /// When the keys were pressed that no picture has shown yet.
+    waiting: Vec<f64>,
+}
+impl Lag {
+    /// The rate of the screen: the nearest usual one, if the pictures came about that often.
+    fn screen_rate(&self) -> Option<u32> {
+        if self.pictures.all < 60 {
+            return None;
+        }
+        // The mean of the gaps near the usual one. Late pictures say nothing about the screen, and the median alone is
+        // only exact to a millisecond.
+        let usual = self.pictures.at(0.5);
+        let near = usual.saturating_sub(1)..=(usual + 1).min(Spread::MOST);
+        let (count, time) = near.fold((0.0, 0.0), |(n, t), ms| (n + f64::from(self.pictures.counts[ms]), t + ms as f64 * f64::from(self.pictures.counts[ms])));
+        let rate = 1000.0 / (time / count).max(1.0);
+        let rates = [30, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240];
+        rates.into_iter().min_by(|a, b| (f64::from(*a) - rate).abs().total_cmp(&(f64::from(*b) - rate).abs())).filter(|r| (f64::from(*r) / rate - 1.0).abs() < 0.05)
+    }
+    fn summary(&self, online: bool) -> Value {
+        let mut pictures = self.pictures.summary();
+        if !pictures.is_null() {
+            pictures["over 25"] = json!(self.pictures.over(25));
+        }
+        let mut connection = if online { self.connection.summary() } else { Value::Null };
+        if !connection.is_null() {
+            connection["lost"] = json!(self.lost);
+        }
+        json!({ "pictures": pictures, "keys": self.keys.summary(), "draw": self.draw.summary(), "connection": connection })
+    }
+}
+
 #[derive(Default)]
 pub struct Feedback {
+    lag: Lag,
     pub journal: Journal,
     suggestion: bool,
     /// Only used where the platform has no text box of its own.
@@ -115,6 +188,9 @@ impl Ui {
         if let Some((side, k)) = place {
             let late = self.key_late.round();
             self.feedback.journal.note("key", json!([side, k, change, late]));
+            if change == 1 && self.screen == Screen::Fight {
+                self.feedback.lag.waiting.push(platform::now() * 1000.0 - self.key_late);
+            }
         }
     }
     pub fn log_event(&mut self, event: &[&str]) {
@@ -148,6 +224,31 @@ impl Ui {
             f.journal.note("pictures", json!([p.count, p.worst.round(), p.slow]));
         }
     }
+    /// The client calls this after each picture: how long after the last one it came, and when work on it began. All
+    /// times are in milliseconds.
+    pub fn picture_drawn(&mut self, gap: f64, began: f64) {
+        if !self.logging() || self.screen != Screen::Fight {
+            return;
+        }
+        let now = platform::now() * 1000.0;
+        let lag = &mut self.feedback.lag;
+        lag.pictures.add(gap);
+        lag.draw.add(now - began);
+        for pressed in lag.waiting.drain(..) {
+            lag.keys.add(now - pressed);
+        }
+    }
+    /// A round trip of keys to the server, in seconds.
+    pub fn log_round_trip(&mut self, took: f64) {
+        if self.logging() {
+            self.feedback.lag.connection.add(took * 1000.0);
+        }
+    }
+    pub fn log_lost(&mut self) {
+        if self.logging() {
+            self.feedback.lag.lost += 1;
+        }
+    }
     /// Sends the log once a fight is over. `next` is the screen that opens now.
     pub fn end_log(&mut self, next: Screen) {
         use Screen::*;
@@ -159,8 +260,11 @@ impl Ui {
         }
         let actions: [&str; ACTIONS] =
             ["thrust", "left", "right", "weapon 1", "weapon 2", "weapon 3", "weapon 4", "ability 1", "ability 2", "jump", "ability 3"];
+        let (browser, system) = platform::browser();
         let about = json!({
-            "mode": format!("{:?}", self.mode), "solo": self.solo, "seat": self.online.seat(), "drawn by": self.drawn_by, "actions": actions,
+            "mode": format!("{:?}", self.mode), "solo": self.solo, "seat": self.online.seat(), "actions": actions,
+            "device": { "browser": browser, "system": system, "screen hz": self.feedback.lag.screen_rate(), "graphics chip": self.graphics_chip, "direct": self.direct },
+            "lag": self.feedback.lag.summary(self.mode == Mode::Online),
             "rows": "Time in milliseconds, kind, details.",
             "key": "side, action, 0 released / 1 pressed / 2 held but ignored, milliseconds from the key press until the game saw it",
             "keys": "the keys the game uses from now on, as bits",
@@ -170,7 +274,7 @@ impl Ui {
             "news": "online: server step, keys the server used for the step before, keys sent for it (null if none), steps played ahead, server time in seconds",
         });
         let log = self.feedback.journal.take(&about);
-        (self.feedback.pictures, self.feedback.keys, self.feedback.turn) = Default::default();
+        (self.feedback.pictures, self.feedback.lag, self.feedback.keys, self.feedback.turn) = Default::default();
         self.feedback.log = Some(self.mail(Message::Log(log)));
     }
     fn mail(&self, message: Message) -> Posted {
@@ -181,6 +285,8 @@ impl Ui {
         let j = &mut self.feedback.journal;
         j.on = !j.on;
         j.clear();
+        self.feedback.lag = Lag::default();
+        let j = &self.feedback.journal;
         platform::store("ss11-logging", if j.on { "on" } else { "off" });
     }
 
@@ -354,5 +460,24 @@ mod tests {
         ui.draw(0.0);
         ui.key_down("Escape", false);
         assert_eq!(ui.screen, Screen::Home);
+    }
+    #[test]
+    fn sums_up_times() {
+        let mut lag = Lag::default();
+        assert!(lag.summary(true)["pictures"].is_null() && lag.screen_rate().is_none());
+        // A 60 Hz screen: 16.7 ms, with 10 late pictures and a hidden window.
+        for i in 0..200 {
+            lag.pictures.add(if i % 20 == 0 { 33.3 } else { 16.4 + f64::from(i % 3) * 0.3 });
+        }
+        lag.pictures.add(5000.0);
+        lag.connection.add(48.6);
+        let all = lag.summary(true);
+        assert_eq!(all["pictures"], json!({ "count": 200, "usual": 17, "slow": 17, "worst": 33, "over 25": 10 }));
+        assert_eq!(all["connection"], json!({ "count": 1, "usual": 49, "slow": 49, "worst": 49, "lost": 0 }));
+        assert!(all["keys"].is_null() && lag.summary(false)["connection"].is_null());
+        assert_eq!(lag.screen_rate(), Some(60));
+        let mut fast = Lag::default();
+        (0..300).for_each(|i| fast.pictures.add(if i % 17 < 16 { 7.0 } else { 6.0 }));
+        assert_eq!(fast.screen_rate(), Some(144));
     }
 }

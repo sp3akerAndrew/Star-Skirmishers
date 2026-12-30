@@ -413,6 +413,9 @@ impl Ui {
     pub fn poll_online(&mut self) {
         let Some(link) = &self.online.link else { return };
         let mail = link.mail();
+        if mail.status == Status::Lost && self.online.status == Status::Ready {
+            self.log_lost();
+        }
         self.online.status = mail.status;
         if let Some(token) = mail.token {
             platform::store_tab(&token_key(), &token);
@@ -453,6 +456,7 @@ impl Ui {
         }
     }
     fn measure(&mut self, took: f64) {
+        self.log_round_trip(took);
         // Like the server's clock: a delay in passing says little about the usual one.
         let (took, usual) = (took.min(0.5), self.online.delay);
         if usual == 0.0 {
