@@ -456,6 +456,7 @@ function draw(sec){
   }
   if(mode==='online')onlineBanner()
   cv.style.cursor=underneath()?'pointer':'default'
+  if(direct)shown.drawImage(ctx.canvas,0,0)
 }
 
 function loop(time){

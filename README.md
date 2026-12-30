@@ -56,6 +56,8 @@ The text files under `tests` are recorded simulations. Sides use zero-based indi
 
 ## Online play (in development)
 
+The canvas asks Chrome to show it without waiting for the rest of the page (`desynchronized` in `src/draw.mjs`), which shortens the time from a key press to its picture. Such a canvas can show half drawn pictures, so each picture is made on a hidden canvas and copied over in one step. Browsers without this setting draw directly, as before.
+
 `spacetimedb/` holds the SpacetimeDB 2.19 module that runs online duels with the rules in `src/`. `net/` connects the game to it, and `src/online.mjs` holds the online screens. The browser runs the same simulation ahead of the server, so your own ship and shots react at once, and corrects it with every update. Each player has one connection, without confirmed reads, so everything is shown as soon as it happens. The match menu can save a log of the last minutes: the keys pressed, the keys sent and the keys the server used. The log stays in the browser until a player saves it. The built game plays on the main server, the `star-skirmishers` database on SpacetimeDB Maincloud. Every change to the `multiplayer` branch is also published to https://sp3akerandrew.github.io/Star-Skirmishers/, so players only need that link. To try changes to the module on one computer, install the [SpacetimeDB CLI](https://spacetimedb.com/install), start a local server and leave it running:
 
 ```sh
