@@ -41,4 +41,13 @@ export function connect({uri,database,token,onToken,onStatus,onChange}){
   }
 }
 
+/** One call for a player who is not online. It rejects if the server refuses it or does not answer. */
+export const callOnce=({uri,database,token,onToken},reducer,args)=>new Promise((done,fail)=>{
+  let conn
+  const end=(settle,value)=>{clearTimeout(timer);settle(value);conn?.disconnect()},timer=setTimeout(()=>end(fail,Error('no answer')),10000)
+  conn=DbConnection.builder().withUri(uri).withDatabaseName(database).withToken(token??undefined)
+    .onConnect((c,_,value)=>{onToken(value);c.reducers[reducer](args).then(()=>end(done),e=>end(fail,e))})
+    .onConnectError((_,e)=>end(fail,e)).onDisconnect((_,e)=>end(fail,e??Error('disconnected'))).build()
+})
+
 const sight=row=>({...row,need:[...row.need],countdown:seconds(row.at,row.startsAt),sent:Number(row.at.microsSinceUnixEpoch)/1e6,foe:{...row.foe,tag:lower(row.foe.tag)}})

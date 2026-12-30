@@ -9,43 +9,23 @@ const online={link:null,status:'',error:'',busy:false,key:'',seat:0,names:['',''
 const pilotKey='ss11-online-player'
 const mirror=side=>side^online.seat
 
-// The last minutes of online fights, kept in this browser only. It can be saved as a file from the menu of an online
-// match, to compare the keys that were pressed with the ones the server used. Times are in milliseconds.
-const journal={keys:[],steps:[],news:[],events:[],frames:[]}
-// 0 keeps the log and reports failed checks in it. 1 also shows the connection on screen. 2 also logs every frame and
-// writes events to the browser's console. The choice is remembered in this browser.
+// 1 also shows the connection on screen. 2 also writes events to the browser's console. The choice is remembered in this
+// browser. What is logged and sent is in feedback.mjs.
 const debugNames=['OFF','ON SCREEN','FULL']
-let debugLevel=0
+let debugLevel=0,lastFailure=null
 function nextDebug(){debugLevel=(debugLevel+1)%3;storeLocal('debug',debugLevel)}
-const logged=(list,...entry)=>{const all=journal[list];all.push([Math.round(performance.now()*10)/10,...entry]);if(all.length>30000)all.splice(0,5000)}
-const actions=['thrust','left','right','weapon 1','weapon 2','weapon 3','weapon 4','ability 1','ability 2','jump','ability 3']
-/** change: 0 released, 1 pressed, 2 still held although the game had let go of it. Only keys of the game are kept. */
-function logKey(code,change){
-  if(mode!=='online'||!['launch','fight'].includes(state))return
-  const k=bindings.map(row=>row.indexOf(code)).find(k=>k>=0)
-  if(k!==undefined)logged('keys',actions[k],change,state)
-}
 function logEvent(...event){
-  if(mode!=='online'||!['launch','fight'].includes(state))return
-  logged('events',...event)
-  if(debugLevel>1)console.info('ONLINE',...event)
+  if(!watched())return
+  logged('event',...event)
+  if(debugLevel>1)console.info(mode==='online'?'ONLINE':'LOCAL',...event)
 }
 const failures=new Map()
 /** Checks something that must always be true. It only logs, at most once a second for each rule, and never stops the fight. */
 function ensure(ok,rule,...details){
   const now=performance.now()
   if(ok||now-(failures.get(rule)??-1000)<1000)return
-  failures.set(rule,now);logEvent('CHECK FAILED',rule,...details)
+  failures.set(rule,now);lastFailure={at:now,rule};logEvent('CHECK FAILED',rule,...details)
   console.warn('CHECK FAILED',rule,...details)
-}
-function saveJournal(){
-  const text=JSON.stringify({about:{version,saved:new Date().toISOString(),now:performance.now(),seat:online.seat,code:online.code,actions,
-    keys:'time, action, 0 released / 1 pressed / 2 held but ignored, screen',steps:'time, step, keys as bits. Only changes.',
-    news:'time, server step, keys the server used for the step before, keys sent for it (null if none), steps played ahead, server time in seconds',events:'time, event, details',
-    frames:'time, step, server step, x, y, angle, keys as bits, own beams, correction. Only at debug level FULL.'},...journal})
-  const a=document.createElement('a')
-  a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download='star-skirmishers-log.json';a.click()
-  setTimeout(()=>URL.revokeObjectURL(a.href),10000)
 }
 
 /** The changes that turn the fleet from the start of the phase into the one in the bay, for the server to repeat. */
@@ -233,7 +213,7 @@ function onlineSight(row,mine){
   online.margin=sent!==undefined&&sent!==row.me.keys?Math.min(30,online.margin+2):Math.max(8,online.margin-.005)
   // Once keys have arrived they are played as sent. Late ones cost a few steps, so this points to the connection.
   ensure(sent===undefined||sent===row.me.keys,'the server plays the keys that were sent',row.step,sent,row.me.keys)
-  logged('news',row.step,row.me.keys,sent??null,(online.step??row.step)-row.step,row.sent)
+  logNews(row.step,row.me.keys,sent??null,(online.step??row.step)-row.step,row.sent)
   for(const step of online.keys.keys())if(step<row.step-1)online.keys.delete(step)
 
   const team=mine.base.ships.map((b,slot)=>{
@@ -398,7 +378,6 @@ function onlineFight(sec){
   if(online.status!=='ready'||!online.sight)return
   onlinePredict()
   const row=online.sight
-  if(sec>.05)logEvent('slow picture',Math.round(sec*1000))
   if(!row.need.length){
     // Play ahead of the server by the time keys take to arrive, plus some spare.
     const now=performance.now(),aim=online.zero+(online.lead+(now+(online.delay||100))/1000)*120+online.margin
@@ -434,14 +413,10 @@ function onlineFight(sec){
     inspectControls(row,now)
   }
   onlineShow(sec)
-  if(debugLevel>1){
-    const [s]=game.ships,slip=online.slip[0]
-    logged('frames',online.step,row.step,+s.x.toFixed(1),+s.y.toFixed(1),+s.angle.toFixed(3),online.mask,game.lines.filter(l=>!l.owner).length,slip?+dist(slip.x,slip.y).toFixed(1):0)
-  }
 }
 /** Looks for the complaints players had: keys that stick, turns that stall and lasers that stay on. */
 function inspectControls(row,now){
-  const s=online.sim.ships[0],held=[...keys].filter(k=>!k.includes('touch'))
+  const s=online.sim.ships[0],held=[...keys].filter(k=>bindings.some(row=>row.includes(k)))
   ensure(held.every(k=>pressed.has(k)),'no key stays held after it is released',held.join())
   if(online.mask!==online.steady){online.steady=online.mask;online.steadySince=now}
   if(now-online.steadySince<250||s.exited||s.jump||online.step>=row.step+maxLead)return
@@ -453,17 +428,17 @@ function inspectControls(row,now){
 /** Debug level 1 and up, on top of the fight. */
 function debugView(){
   if(!debugLevel||state!=='fight'||!online.sight)return
-  const row=online.sight,failed=journal.events.filter(e=>e[1]==='CHECK FAILED').at(-1)
+  const row=online.sight,failed=lastFailure
   const lines=[
     'ROUND TRIP '+Math.round(online.delay)+' MS   NEWS '+Math.round(performance.now()-online.since)+' MS OLD   AHEAD '+((online.step??row.step)-row.step)+' STEPS',
     'STEP '+row.step+'   KEYS '+online.mask+'   SERVER '+row.me.keys+'   SPARE '+Math.round(online.margin),
-    failed?'LAST FAILED CHECK '+Math.round((performance.now()-failed[0])/1000)+' S AGO: '+failed[2].toUpperCase():'NO FAILED CHECKS'
+    failed?'LAST FAILED CHECK '+Math.round((performance.now()-failed.at)/1000)+' S AGO: '+failed.rule.toUpperCase():'NO FAILED CHECKS'
   ]
   panel(200,40,880,62,edge,'#060b14d8')
   lines.forEach((text,i)=>label(text.replace(/[^A-Z0-9 .:/-]/g,''),640,47+i*18,failed&&i===2?gold:dim,1))
 }
 function playKeys(){
-  if(online.mask!==(online.keys.get(online.step-1)??0))logged('steps',online.step,online.mask)
+  if(online.mask!==(online.keys.get(online.step-1)??0))logged('step',online.step,online.mask)
   online.keys.set(online.step++,online.mask);online.batch.push(online.mask)
 }
 
@@ -546,7 +521,6 @@ function overView(){
   logo(faction[0],640-(faction[0]?158:207),250)
   label(online.names[0],640,370,ice,3)
   button('MAIN MENU',424,480,432,65,()=>go('home'),ice,3)
-  button('SAVE KEY LOG',424,570,432,44,saveJournal,paper,2)
 }
 /** Shown on top of whichever screen is open. */
 function onlineBanner(){

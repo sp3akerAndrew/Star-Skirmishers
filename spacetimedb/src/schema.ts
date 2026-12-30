@@ -115,7 +115,38 @@ export const debugSetting = table({ name: 'debug_setting' }, {
   level: t.u8(),
 });
 
-const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer, debugSetting });
+export const ReportKind = t.enum('ReportKind', ['bug', 'suggestion']);
+
+// What players write in the report box. No table here says who sent something. Only the owner can read them, with SQL.
+export const report = table({ name: 'report' }, {
+  id: t.u64().primaryKey().autoInc(),
+  at: t.timestamp().index('btree'),
+  kind: ReportKind,
+  text: t.string(),
+  client: t.string(),
+  version: t.string(),
+});
+
+// Logs of single fights, from players who allow it. The timer deletes each row after 30 days.
+export const debugLog = table({ name: 'debug_log' }, {
+  scheduledId: t.u64().primaryKey().autoInc(),
+  scheduledAt: t.scheduleAt(),
+  at: t.timestamp().index('btree'),
+  client: t.string(),
+  version: t.string(),
+  log: t.string(),
+});
+
+// How much each player has sent lately. The timer deletes the row an hour after the first of it.
+export const sentCount = table({ name: 'sent_count' }, {
+  scheduledId: t.u64().primaryKey().autoInc(),
+  scheduledAt: t.scheduleAt(),
+  player: t.identity().unique(),
+  reports: t.u32(),
+  logs: t.u32(),
+});
+
+const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer, debugSetting, report, debugLog, sentCount });
 export default spacetimedb;
 
 type S = InferSchema<typeof spacetimedb>;
