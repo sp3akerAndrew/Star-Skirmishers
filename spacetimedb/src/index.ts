@@ -3,8 +3,9 @@ import { factions } from '../../src/catalog.mjs';
 import { version as rules } from '../../src/version.mjs';
 import { report } from './debug';
 import { pickReplacement, queueKeys, tickFight } from './combat';
-import spacetimedb, { awayTimer, fightTimer, fleet, match, seatsOf, snapshot, type Ctx } from './schema';
+import spacetimedb, { awayTimer, debugLog, fightTimer, fleet, match, ReportKind, seatsOf, sentCount, snapshot, type Ctx } from './schema';
 import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
+import { saveLog, saveReport } from './feedback';
 import { design, FleetEdit } from './shipyard';
 
 export default spacetimedb;
@@ -101,6 +102,19 @@ export const awayTooLong = spacetimedb.reducer({ onSchedule: awayTimer }, { time
   const s = ctx.db.seat.player.find(timer.player);
   if (s?.awayUntil) removePlayer(ctx, s, 'disconnected');
 });
+
+export const sendReport = spacetimedb.reducer({ kind: ReportKind, text: t.string(), client: t.string(), version: t.string() },
+  (ctx, { kind, text, client, version }) => saveReport(ctx, kind, text, client, version));
+
+export const sendDebugLog = spacetimedb.reducer({ client: t.string(), version: t.string(), log: t.string() },
+  (ctx, { client, version, log }) => saveLog(ctx, log, client, version));
+
+// The server deletes a row by itself once its timer has fired, so there is nothing left to do for these two.
+const onlyServer = (ctx: Ctx) => {
+  if (!ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('NOT ALLOWED');
+};
+export const forgetLog = spacetimedb.reducer({ onSchedule: debugLog }, { timer: debugLog.rowType }, onlyServer);
+export const forgetCount = spacetimedb.reducer({ onSchedule: sentCount }, { timer: sentCount.rowType }, onlyServer);
 
 const RulesInfo = t.row('RulesInfo', { version: t.u32() });
 

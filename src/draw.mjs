@@ -371,6 +371,7 @@ function home(){
   ;[['ONLINE DUEL','online'],['LOCAL PLAY','local'],['OTHER GAME MODES','modes'],['TUTORIAL','academy'],['SETTINGS','settings']].forEach(([name,dest],i)=>{
     button(name,53,318+i*70,449,55,()=>dest==='online'?openOnline():go(dest),i<2?ice:paper,3)
   })
+  feedbackMenu()
   rect(0,680,1280,40,'#030612');rect(30,680,1220,2,paper)
   txt('2264',39,693,paper);txt('V 1.11',1240,693,paper,2,'right')
   if(hot(515,683,250,37,mute))rect(539,689,202,24,edge)

@@ -40,7 +40,9 @@ import JoinRoomReducer from "./join_room_reducer";
 import LeaveMatchReducer from "./leave_match_reducer";
 import NextSkirmishReducer from "./next_skirmish_reducer";
 import PickFactionReducer from "./pick_faction_reducer";
+import SendDebugLogReducer from "./send_debug_log_reducer";
 import SendInputReducer from "./send_input_reducer";
+import SendReportReducer from "./send_report_reducer";
 import SubmitFleetReducer from "./submit_fleet_reducer";
 import UnreadyReducer from "./unready_reducer";
 
@@ -110,7 +112,9 @@ const reducersSchema = __reducers(
   __reducerSchema("leave_match", LeaveMatchReducer),
   __reducerSchema("next_skirmish", NextSkirmishReducer),
   __reducerSchema("pick_faction", PickFactionReducer),
+  __reducerSchema("send_debug_log", SendDebugLogReducer),
   __reducerSchema("send_input", SendInputReducer),
+  __reducerSchema("send_report", SendReportReducer),
   __reducerSchema("submit_fleet", SubmitFleetReducer),
   __reducerSchema("unready", UnreadyReducer),
 );

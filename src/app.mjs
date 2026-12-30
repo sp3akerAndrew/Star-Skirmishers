@@ -70,12 +70,16 @@ const spareKeys=['KeyQ','KeyE','KeyR','KeyY','KeyU','KeyI','KeyO','KeyP','KeyJ',
 function availableExtras(){return Array.from(new Set(spareKeys)).filter(k=>!bindings.some(r=>r.includes(k))).slice(0,13)}
 let extraKeys=availableExtras()
 function go(next){
+  if(['results','over','online','home'].includes(next))sendLog()
   if(next==='launch'||next==='home'||next==='fight'&&state!=='pause'){bursts=[];rumble=0}
   if(next==='home'){if(mode==='online')closeOnline();mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
   state=next;targets=[];keys.clear();pendingKeys.clear();accum=0
   // The online fight does not wait, so a key held since the countdown counts at once.
   if(mode==='online'&&next==='fight')for(const code of pressed)keys.add(code)
   main.classList.toggle('live',state==='fight'&&solo)
+  note.hidden=state!=='report'
+  // After the click that led here, which would move the focus away again.
+  if(state==='report')setTimeout(()=>note.focus())
 }
 
 function controls(){lastScreen=state==='fight'?(mode==='academy'?'lesson':'pause'):state;if(state==='fight')pausedAt='fight';capture=null;go('controls')}
@@ -317,7 +321,7 @@ function pauseView(){
   button('CONTROLS',424,302,432,62,controls,paper,3)
   button('SOUND '+(soundOn?'ON':'OFF'),424,391,432,62,mute,paper,3)
   button('QUIT MATCH',424,480,432,62,()=>go('quit'),paper,3)
-  if(mode==='online'){button('SAVE KEY LOG',424,556,208,40,saveJournal,paper,2);button('DEBUG '+debugNames[debugLevel],648,556,208,40,nextDebug,paper,2)}
+  if(mode==='online'){button('DEBUG '+debugNames[debugLevel],424,556,432,40,nextDebug,paper,2)}
   label('ESC  RESUME     TAB  CONTROLS     M  SOUND',640,608,dim,2)
 }
 
@@ -364,7 +368,7 @@ function keyAction(code){
     if(state==='bay'&&modal)modal=''
     else if(state==='controls')go(lastScreen)
     else if(state==='config'&&returnRange)cancelConfig()
-    else if(['local','guide','settings','academy','online','choose','modes','config','skill'].includes(state))go('home')
+    else if(['local','report','guide','settings','academy','online','choose','modes','config','skill'].includes(state))go('home')
     else if(state==='lesson')go('academy')
     else if(state==='fight'&&mode==='sandbox')go('bay')
     else if(state==='fight'&&mode==='academy')go('lesson')
@@ -383,16 +387,18 @@ function keyAction(code){
 // What is really held down. Unlike keys, a change of screen does not empty it.
 const pressed=new Set()
 window.onkeydown=e=>{
+  // The report box does its own typing.
+  if(e.target===note&&e.code!=='Escape'&&e.code!=='Tab')return
   pressed.add(e.code)
-  if(!e.repeat)logKey(e.code,1)
-  else if(state==='fight'&&!keys.has(e.code))logKey(e.code,2)
+  if(!e.repeat)logKey(e,1)
+  else if(state==='fight'&&!keys.has(e.code))logKey(e,2)
   if(e.metaKey||e.code==='F11'||e.code==='F12')return
   if((e.ctrlKey||e.altKey)&&state!=='fight'&&!capture)return
   e.preventDefault()
   if(e.repeat)return
   unlock();keyAction(e.code)
 }
-window.onkeyup=e=>{keys.delete(e.code);pressed.delete(e.code);logKey(e.code,0)}
+window.onkeyup=e=>{keys.delete(e.code);pressed.delete(e.code);logKey(e,0)}
 window.onblur=()=>{keys.clear();pressed.clear();logEvent('focus lost');if(mode!=='online'&&['launch','fight'].includes(state))pause()}
 
 function pointer(e){
@@ -427,6 +433,7 @@ function tick(sec){
       const first=readKeys(0),second=solo?null:readKeys(1)
       pendingKeys.clear()
       accum-=dt
+      logSteps(first)
       if(mode==='academy'){trainStep(first);if(state!=='fight')break}
       else game.step(mode==='sandbox'?sandboxInputs(first):[first,solo?autopilot(game,1,levelAI):second])
       effects()
@@ -438,7 +445,7 @@ function tick(sec){
     if(p.left<=0)particles.splice(j,1)
   }
 }
-const screens={ready:readyScreen,resumeReady:readyScreen,local:localMenu,skill:skillScreen,online:onlineMenu,pilot:pilotEntry,code:codeEntry,lobby:lobbyView,waiting:waitingView,over:overView,settings,modes:modesMenu,config:configScreen,academy:academyMenu,lesson:lessonScreen,home,choose:chooseView,controls:controlsView,bay,deploy:deployView,pass:passView,results:resultsView,launch:splash,pause:pauseView,quit:quitView,guide}
+const screens={report:reportView,ready:readyScreen,resumeReady:readyScreen,local:localMenu,skill:skillScreen,online:onlineMenu,pilot:pilotEntry,code:codeEntry,lobby:lobbyView,waiting:waitingView,over:overView,settings,modes:modesMenu,config:configScreen,academy:academyMenu,lesson:lessonScreen,home,choose:chooseView,controls:controlsView,bay,deploy:deployView,pass:passView,results:resultsView,launch:splash,pause:pauseView,quit:quitView,guide}
 
 function draw(sec){
   targets=[]
@@ -460,6 +467,7 @@ function draw(sec){
 }
 
 function loop(time){
+  if(time-previous>50)logEvent('slow picture',Math.round(time-previous))
   const sec=Math.min(.1,Math.max(0,(time-previous)/1000))
   previous=time;clock+=sec;tick(sec);draw(sec);requestAnimationFrame(loop)
 }

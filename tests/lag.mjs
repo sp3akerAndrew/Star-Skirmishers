@@ -26,7 +26,7 @@ async function open(link){
   const main=canvas(),window={},store={getItem:()=>null,setItem:noop},page={now:0,next:null}
   const document={createElement:canvas,querySelector:q=>q==='canvas'?main:{classList:{toggle:noop},remove:noop},querySelectorAll:()=>[]}
   const args={window,document,localStorage:store,sessionStorage:store,requestAnimationFrame:f=>{page.next=f},performance:{now:()=>page.now},Image:class{set src(_){queueMicrotask(()=>this.onload?.())}decode=async()=>{}},link}
-  const game=await new Async(...Object.keys(args),program+'\n;draw=noop=>{};spacetime={connect:link};openOnline();return {see:()=>({state,game,online,journal})}')(...Object.values(args))
+  const game=await new Async(...Object.keys(args),program+'\n;draw=noop=>{};spacetime={connect:link};allowLogging=true;openOnline();return {see:()=>({state,game,online,journal})}')(...Object.values(args))
   return Object.assign(page,{window,see:game.see,frame(ms){page.now+=ms;page.next(page.now)}})
 }
 
@@ -114,13 +114,13 @@ async function play({name,seconds=14,down,up=down,fps=60,hitch=()=>0,attack='',t
     if(want.turn?Math.sign(moved)!==want.turn||Math.abs(moved)<.004:Math.abs(moved)>.015)wrong.turn++
     if(game.lines.some(l=>l.owner===0)!==want.fire)wrong.beam++
   }
-  const {journal}=page.see(),count=action=>journal.keys.filter(k=>k[1]===action&&k[2]===1).length
+  const {journal}=page.see(),count=action=>journal.filter(e=>e[1]==='key'&&e[2]===action&&e[3]===1).length
   if(turns){
     const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,most=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length*.95)]
     return {name,frames:off.length,off:+mean(off).toFixed(2),most:+most(off).toFixed(2),jolt:+mean(jolts).toFixed(3)}
   }
   if(attack)return {name,shots:first.length,nearest:Math.round(Math.min(...first)),farthest:Math.round(Math.max(...first)),leap:Math.round(leap)}
-  return {name,frames,pressed:count('left')+count('right'),logged:journal.news.length,failed:[...new Set(journal.events.filter(e=>e[1]==='CHECK FAILED').map(e=>e[2]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1)}
+  return {name,frames,pressed:count('left')+count('right'),logged:journal.filter(e=>e[1]==='news').length,failed:[...new Set(journal.filter(e=>e[2]==='CHECK FAILED').map(e=>e[3]))].join('; '),turn:wrong.turn,beam:wrong.beam,refused,astray:+(astray/judged*100).toFixed(1)}
 }
 
 const steady=()=>50,rough=random(3),jitter=()=>40+rough()*40
