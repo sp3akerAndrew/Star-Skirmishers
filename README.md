@@ -92,29 +92,28 @@ Only do this while nobody plays. Clients with other rules than the server are re
 
 ## Time for each frame
 
-Three whole fights between computer pilots, 60 frames a second at 1920x1080 on an 8-core Windows computer with a Vega 8. Milliseconds for each frame, on average:
+Version 1.13 of all programs on a Ryzen 5 3500U with a Vega 8, drawing 1920x1080 at 60 frames a second. "Original" is Sullivan's file. The first five lines come from three whole fights between computer pilots, the same in all four:
 
-| Step | Bevy, desktop | Bevy, browser | Without Bevy, browser | JavaScript |
+| | Original | JavaScript | Browser rust client | Bevy, desktop |
 | --- | --- | --- | --- | --- |
-| Rules and pilots | 0.02 | 0.05 | 0.04 | 0.24 |
-| Building the picture, with effects | 0.52 | 0.90 | 0.87 | 1.33 |
-| Bevy's own bookkeeping | 0.49 | 1.20 | | |
-| Uploading the picture | 1.01 | 1.18 | 0.06 | |
-| Handing it to the graphics card | 1.14 | 1.28 | 0.03 | |
-| The game in all | 3.2 | 4.6 | 1.0 | 1.6 |
-| Processor time of all processes, with the browser's own | 3.6 | 12.8 | 5.4 | 8.9 |
+| Processor time for each frame, all processes | 7.9 ms | 6.7 ms | 3.5 ms | 2.5 ms |
+| The game's own code | 1.2 ms | 1.4 ms | 0.4 ms | 2.2 ms |
+| Longest time between two frames | 22 ms | 20 ms | 21 ms | 19 ms |
+| Frames over 25 ms, of about 4,560 | 0 | 0 | 0 | 0 |
+| Highest frame rate | 469 | 504 | 1,304 | 329 |
+| Key press to the real screen, median | 42 ms | 34 ms | 17 ms | 66 ms |
+| Main menu, processor time each second | 381 ms | 313 ms | 206 ms | 134 ms |
+| Design bay, not touched | 259 ms | 191 ms | 210 ms | 141 ms |
+| Design bay, in use | 300 ms | 224 ms | 220 ms | 140 ms |
+| Until the menu shows, from this computer | 0.47 s | 0.49 s | 0.35 s | 1.5 s |
+| The same at 50 Mbit/s | 0.71 s | 0.83 s | 0.59 s | |
+| Download, compressed | 2.3 MB | 2.3 MB | 2.9 MB, 1.3 MB of it before the menu | 17.6 MB |
 
-One online fight on a random map gave 3.6, 1.2 and 1.5 for the game in the browser, and 14.7, 7.9 and 10.5 for all processes.
+For the highest frame rate, Chrome ran without its limit and without the low delay canvas. For the key press, the browsers got keys from Chrome's debugging interface and the desktop client got window messages, so these two ways are not quite the same.
 
-| | Bevy, browser | Without Bevy, browser | JavaScript |
-| --- | --- | --- | --- |
-| Download, as `serve` sends it | 33.6 MB | 2.8 MB | 0.8 MB |
-| Until the menu shows, from this computer | 2.0 s | 0.9 s | 0.8 s |
-| The same at 50 Mbit/s | 7.0 s | 0.9 s | 0.9 s |
+The game's code in JavaScript only lists what to draw. The browser draws it afterwards, so only the first line shows that work. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make Bevy's browser version faster. The version without Bevy uses the `light` profile.
 
-The game's code in JavaScript only lists what to draw. The browser draws it afterwards, outside these steps, which only the last line of the first table shows. Bevy's numbers come from the `web` profile. More optimizing (thin LTO, one codegen unit, SIMD and `wasm-opt -O3`) did not make its browser version faster. The version without Bevy uses the `light` profile.
-
-To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`. `NO_VSYNC=1` lets the desktop program draw more pictures than the screen shows.
+To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. `--from=2` or `&from=2` starts with the third fight. See `measure.rs`. `NO_VSYNC=1` lets the desktop program draw more pictures than the screen shows.
 
 `trim.rs` turns off the parts of Bevy that the game does not use: 3D, sprites, tile maps, statistics, and a second drawing pass for colors with more bits than the screen has. In the three fights at 1920x1080 on a Ryzen 5 3500U this raised the pictures per second from 225 to about 300 on one core, and from 253 to about 310 with `--features threads`. The graphics chip is then busy all the time. Locking the program to one core makes no difference. To use one of these parts later, delete its line in `trim.rs`. With `--features measure`, `NO_TRIM=1` runs with all of Bevy, and `STILLS=folder` saves pictures that should be the same in two builds. `--features profile` lists the time of every system.
 

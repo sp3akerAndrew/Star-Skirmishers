@@ -82,7 +82,11 @@ impl Ui {
     pub fn bench_frame(&mut self) {
         if !self.bench.on {
             match platform::option("bench").as_deref() {
-                Some(kind) => (self.bench.on, self.bench.online) = (true, kind == "online"),
+                Some(kind) => {
+                    (self.bench.on, self.bench.online) = (true, kind == "online");
+                    // `--from=2` starts with the third fight.
+                    self.bench.round = platform::option("from").and_then(|n| n.parse().ok()).unwrap_or(0);
+                }
                 None => return,
             }
         }
