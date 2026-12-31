@@ -69,7 +69,10 @@ const spareKeys=['KeyQ','KeyE','KeyR','KeyY','KeyU','KeyI','KeyO','KeyP','KeyJ',
   ...'1234567890'.split('').map(n=>'Digit'+n),'Comma','Period','Slash','Minus','Equal','Semicolon']
 function availableExtras(){return Array.from(new Set(spareKeys)).filter(k=>!bindings.some(r=>r.includes(k))).slice(0,17)}
 let extraKeys=availableExtras()
+// Something on the screen may have changed.
+let redraw=true
 function go(next){
+  redraw=true
   if(['results','over','online','home'].includes(next))sendLog()
   if(next==='launch'||next==='home'||next==='fight'&&state!=='pause'){bursts=[];rumble=0}
   if(next==='home'){if(mode==='online')closeOnline();mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
@@ -342,6 +345,7 @@ function splash(){
 }
 
 function keyAction(code){
+  redraw=true
   if(state==='bay'&&modal==='name'&&code!=='Tab'&&code!=='Escape'){
     if(code==='Enter')saveName()
     else if(code==='Backspace')inputName=inputName.slice(0,-1)
@@ -409,12 +413,13 @@ window.onkeyup=e=>{keys.delete(e.code);pressed.delete(e.code);logKey(e,0)}
 window.onblur=()=>{keys.clear();pendingKeys.clear();pressed.clear();logEvent('focus lost');if(mode!=='online'&&['launch','fight'].includes(state))pause()}
 
 function pointer(e){
-  const b=cv.getBoundingClientRect()
+  const old=underneath(),b=cv.getBoundingClientRect()
   mx=(e.clientX-b.left)*1280/b.width;my=(e.clientY-b.top)*720/b.height
+  if(underneath()!==old)redraw=true
 }
 const underneath=()=>targets.findLast(t=>mx>=t.x&&mx<t.x+t.w&&my>=t.y&&my<t.y+t.h)
 cv.onpointermove=pointer
-cv.onpointerleave=()=>{mx=-1;my=-1}
+cv.onpointerleave=()=>{mx=-1;my=-1;redraw=true}
 // Mouse events also report a second button pressed while the first is held.
 // Menus keep their normal left-click behavior outside binding capture.
 cv.oncontextmenu=e=>e.preventDefault()
@@ -423,7 +428,7 @@ cv.onmousedown=e=>{
   if(e.button<0||e.button>4)return
   const code='Mouse'+e.button
   if(capture){
-    e.preventDefault();bind(code);return
+    e.preventDefault();bind(code);redraw=true;return
   }
   pointer(e)
   if(state!=='fight'||e.button===0&&underneath())return menuClick(e)
@@ -445,7 +450,7 @@ function menuClick(e){
   if(e.button!==0)return
   pointer(e);unlock()
   const selected=underneath()
-  if(selected){targets=[];noiseSound(1200,.046,.06);selected.fn()}
+  if(selected){redraw=true;targets=[];noiseSound(1200,.046,.06);selected.fn()}
 }
 for(const b of document.querySelectorAll('[data-k]')){
   const k='0touch'+b.dataset.k
@@ -499,13 +504,24 @@ function draw(sec){
   if(direct)shown.drawImage(ctx.canvas,0,0)
 }
 
+// Screens where nothing moves are drawn again only after a change. The design bay, with its slow stars, needs 24 pictures
+// a second. Online, news can change any screen.
+const stillScreens=new Set(['deploy','pass','ready','resumeReady','results','choose','controls'])
+let lastDrawn=-Infinity
+function needsDrawing(time){
+  if(redraw||mode==='online')return true
+  if(state!=='bay')return !stillScreens.has(state)
+  return (!modal||['name','demo'].includes(modal))&&time-lastDrawn>=1000/24-1
+}
 function loop(time){
   const began=performance.now(),gap=time-previous
   if(gap>50)logEvent('slow picture',Math.round(gap))
   // On a slow screen the three seconds after a loss still take three seconds.
   const most=state==='fight'&&mode!=='online'&&game?.after!=null?3:.1
   const sec=Math.min(most,Math.max(0,(time-previous)/1000))
-  previous=time;clock+=sec;tick(sec);draw(Math.min(sec,.1));measurePicture(gap,began);requestAnimationFrame(loop)
+  previous=time;clock+=sec;tick(sec)
+  if(needsDrawing(time)){redraw=false;lastDrawn=time;draw(Math.min(sec,.1))}
+  measurePicture(gap,began);requestAnimationFrame(loop)
 }
 displaySize()
 document.querySelector('#status').remove()

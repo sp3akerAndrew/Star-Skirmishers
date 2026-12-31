@@ -117,7 +117,7 @@ mod desktop {
     use std::time::Duration;
 
     type Shared = Arc<Mutex<Mixer>>;
-    static PACK: LazyLock<Option<Pack>> = LazyLock::new(|| Pack::read(include_bytes!("../../../sound/sounds.bin")));
+    static PACK: LazyLock<Option<Pack>> = LazyLock::new(|| Pack::read(include_bytes!("../sounds.bin")));
 
     pub struct Player(Shared);
     impl Player {

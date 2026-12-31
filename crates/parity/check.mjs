@@ -1,4 +1,4 @@
-// Runs the JavaScript rules in js/ and the Rust rules side by side and compares every number after every step.
+// Runs the JavaScript rules in src/ and the Rust rules side by side and compares every number after every step.
 // The two only differ in how they round sines and the like, so JavaScript borrows those functions from Rust here.
 //   cargo build -p parity --release --target wasm32-unknown-unknown
 //   node crates/parity/check.mjs
@@ -6,10 +6,10 @@ import {readFileSync} from 'node:fs'
 const file=new URL('../../target/wasm32-unknown-unknown/release/parity.wasm',import.meta.url)
 const {instance:{exports:rust}}=await WebAssembly.instantiate(readFileSync(file))
 Object.assign(Math,{sin:rust.sin,cos:rust.cos,atan2:rust.atan2,asin:rust.asin,hypot:(x,y)=>Math.sqrt(x*x+y*y)})
-const {fleet,buildCPU,purchase,changeLevel,commit}=await import('../../js/src/fleet.mjs')
-const {duel,forecast}=await import('../../js/src/combat.mjs')
-const {autopilot}=await import('../../js/src/cpu.mjs')
-const {lists}=await import('../../js/src/catalog.mjs')
+const {fleet,buildCPU,purchase,changeLevel,commit}=await import('../../src/fleet.mjs')
+const {duel,forecast}=await import('../../src/combat.mjs')
+const {autopilot}=await import('../../src/cpu.mjs')
+const {lists}=await import('../../src/catalog.mjs')
 
 const all=lists.flat(),bits=ids=>[...ids||[]].reduce((m,k)=>m+2**all.indexOf(k),0)
 const send=value=>{const b=new TextEncoder().encode(JSON.stringify(value));const at=rust.input(b.length);new Uint8Array(rust.memory.buffer,at,b.length).set(b)}

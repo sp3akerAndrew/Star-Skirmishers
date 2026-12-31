@@ -1,9 +1,9 @@
-// Puts the recorded sounds into one file, sound/sounds.bin, so that a browser asks for them only once.
-//   node scripts/pack-sounds.mjs <folder with the .wav files of the JavaScript game>
+// Puts the recorded sounds into one file, crates/game/sounds.bin, so that a browser asks for them only once.
+//   node scripts/pack-sounds.mjs
 // The file holds the number of names, then for each its length, the name, and where its samples start and end. All
 // numbers are 32 bits. The samples follow, 16 bits each, 32000 a second.
 import {readdirSync, readFileSync, writeFileSync} from 'node:fs'
-const folder = process.argv[2]
+const folder = 'sound'
 const names = [], parts = [], known = new Map()
 let samples = 0
 for (const file of readdirSync(folder).filter(f => f.endsWith('.wav')).sort()) {
@@ -26,5 +26,5 @@ for (const file of readdirSync(folder).filter(f => f.endsWith('.wav')).sort()) {
 }
 const number = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
 const list = names.flatMap(([name, from, to]) => [number(name.length), Buffer.from(name), number(from), number(to)])
-writeFileSync('sound/sounds.bin', Buffer.concat([number(names.length), ...list, ...parts]))
+writeFileSync('crates/game/sounds.bin', Buffer.concat([number(names.length), ...list, ...parts]))
 console.log(`${names.length} names, ${parts.length} sounds, ${samples} samples`)

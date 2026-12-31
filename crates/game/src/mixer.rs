@@ -226,7 +226,7 @@ mod tests {
         }
         loudest(&mut m, 0.05);
         assert!(m.next(RATE) <= 1.0);
-        let all = crate::sound::Pack::read(include_bytes!("../../../sound/sounds.bin")).unwrap();
+        let all = crate::sound::Pack::read(include_bytes!("../sounds.bin")).unwrap();
         for name in ["w1", "w17hit", "wreck", "sector", "a14"] {
             assert!(all.sound(name).is_some_and(|s| s.len() > 1000), "{name}");
         }
