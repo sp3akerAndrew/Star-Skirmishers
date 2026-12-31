@@ -1,6 +1,6 @@
 # Star Skirmishers 1.13 in Rust
 
-The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. The client without Bevy is the one for browsers, and the Bevy one is a desktop program. The JavaScript original is in `js/` for comparison.
+The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. The client without Bevy is the one for browsers, and the Bevy one is a desktop program. The JavaScript version is in `js/` for comparison, and Sullivan's prototype, which shows how the game should look and play, is in [`prototype/`](prototype/README.md).
 
 Play the browser client at https://sp3akerandrew.github.io/Star-Skirmishers/rust/. Its server is the database `star-skirmishers-rust` on Maincloud. The JavaScript game has a page and a database of its own, so players of the two cannot meet.
 
