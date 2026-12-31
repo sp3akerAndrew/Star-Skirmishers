@@ -4,8 +4,6 @@ name: Cloudflare page
 # see "Publishing to Cloudflare Pages" in RUST.md. It stops if the server on Maincloud has other rules than this source.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/cloudflare-pages]
 
 permissions:
   contents: read
@@ -37,12 +35,7 @@ jobs:
       - name: Build the page
         shell: pwsh
         run: ./scripts/build-web.ps1 -Public
-      - uses: actions/upload-artifact@v7
-        with:
-          name: page
-          path: dist/public
       - name: Publish the page
-        if: github.event_name == 'workflow_dispatch'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
