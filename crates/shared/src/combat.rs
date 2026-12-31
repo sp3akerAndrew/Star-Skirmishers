@@ -109,7 +109,7 @@ pub struct Pilot {
     pub trail_until: f64,
     /// HP when the step began.
     #[serde(skip)]
-    hp_before: f64,
+    pub hp_before: f64,
     /// Bits of the items used so far.
     pub shown: u32,
     pub kill_slot: Option<u8>,

@@ -10,12 +10,14 @@ use paint::Paint;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-use web_sys::{console, Event, HtmlCanvasElement, KeyboardEvent, PointerEvent, Window};
+use web_sys::{console, Event, HtmlCanvasElement, KeyboardEvent, MouseEvent, PointerEvent, Window};
 
 enum Input {
     /// `at` is when the key moved, in milliseconds since the page was opened.
     Key { code: String, down: bool, repeat: bool, at: f64 },
     Pointer { place: (f64, f64), click: bool },
+    /// A button of the mouse, by the numbers of the browser.
+    Mouse { button: u8, down: bool, at: f64 },
     LostFocus,
 }
 
@@ -104,9 +106,31 @@ fn start() -> Result<(), JsValue> {
         let input = input.clone();
         on(&target, kind, move |e: PointerEvent| {
             let place = (f64::from(e.offset_x()), f64::from(e.offset_y()));
-            input.borrow_mut().push(Input::Pointer { place, click: down && e.button() == 0 });
+            // Fingers and pens click here. The mouse has events of its own below.
+            input.borrow_mut().push(Input::Pointer { place, click: down && e.button() == 0 && e.pointer_type() != "mouse" });
         })?;
     }
+    // Pointer events leave out a second button that is pressed while the first is held.
+    let buttons = input.clone();
+    on(&target, "mousedown", move |e: MouseEvent| {
+        if let Ok(button) = u8::try_from(e.button()) {
+            if button > 0 {
+                e.prevent_default();
+            }
+            buttons.borrow_mut().push(Input::Mouse { button, down: true, at: e.time_stamp() });
+        }
+    })?;
+    let buttons = input.clone();
+    on(&window, "mouseup", move |e: MouseEvent| {
+        if let Ok(button) = u8::try_from(e.button()) {
+            // The side buttons would leave the page.
+            if button > 2 {
+                e.prevent_default();
+            }
+            buttons.borrow_mut().push(Input::Mouse { button, down: false, at: e.time_stamp() });
+        }
+    })?;
+    on(&target, "auxclick", |e: Event| e.prevent_default())?;
     let lost = input.clone();
     on(&window, "blur", move |_: Event| lost.borrow_mut().push(Input::LostFocus))?;
     on(&target, "contextmenu", |e: Event| e.prevent_default())?;
@@ -157,6 +181,10 @@ fn start() -> Result<(), JsValue> {
                         ui.click();
                     }
                 }
+                Input::Mouse { button, down, at } => {
+                    ui.key_late = game::platform::now() * 1000.0 - at;
+                    if down { ui.mouse_down(button) } else { ui.mouse_up(button) }
+                }
                 Input::LostFocus => ui.lost_focus(),
             }
         }
@@ -170,7 +198,7 @@ fn start() -> Result<(), JsValue> {
         let size = (target.width().into(), target.height().into());
         ui.c.grain = points_per_pixel(size, zoom);
         let seconds = gap / 1000.0;
-        ui.frame(seconds.clamp(0.0, 0.1));
+        ui.frame(seconds);
         if restored.take() {
             match Gpu::new(&target, &ui.c) {
                 Ok(new) => drop(gpu.replace(new)),

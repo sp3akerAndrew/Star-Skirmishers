@@ -1,9 +1,9 @@
 //! What a fight looks like, and the parts that all screens are made of.
 use crate::app::{Mode, Screen, Ui};
-use crate::canvas::{rgb, rgba, Align, Ink, GRAY, LOGO};
+use crate::canvas::{rgb, rgba, Align, Ink, GRAY, LOGO, NAMES};
 use crate::platform::random;
 use crate::sound::Wave as Tone;
-use shared::catalog::{hull, Item, Item::*, FACTIONS, HULL_ORDER, INTERCEPTOR, SHUTTLE, STATION};
+use shared::catalog::{hull, Item, Item::*, FACTIONS, HULL_ORDER, INTERCEPTOR, STATION};
 use shared::combat::{forecast, Danger, Game, Paint, Pilot, ShotKind, MOON, PLANET};
 use shared::math::{clamp, diff, dist, frame, wrap, H, PI, TAU, W};
 use shared::sight::{damage_stage, flickers};
@@ -34,14 +34,18 @@ pub fn faction_name(f: u8) -> &'static str {
 pub fn short_name(item: Item) -> &'static str {
     match item {
         W1 => "MISSILE", W2 => "FUSION", W3 => "AUTO LASER", W4 => "FRAG", W6 => "TURRET", W7 => "SCATTER", W8 => "FLAME", W9 => "MINES",
-        W10 => "CHARGE", W11 => "PLASMA", W12 => "REAR", W13 => "BEAM", W14 => "TWINS", W15 => "RAM", A16 => "PT DEF", A1 => "CLOAK",
-        A3 => "TRACTOR", A7 => "RING", A8 => "DISRUPT", A11 => "BARRIER",
+        W10 => "CHARGE", W11 => "PLASMA", W12 => "REAR", W13 => "BEAM", W14 => "TWINS", W15 => "RAM", W17 => "HOWITZER", A16 => "PT DEF", A1 => "CLOAK",
+        A3 => "TRACTOR", A7 => "REPULSOR", A8 => "DISRUPT", A11 => "BARRIER", A12 => "DETONATE", A13 => "OMNI", A14 => "SUPERCHG",
         _ => "SYSTEM",
     }
 }
-/// In the lists, the longest name is a little shorter.
+/// In the lists, the longest names are a little shorter.
 pub fn list_name(item: Item) -> &'static str {
-    if item == W6 { "AUTOCANNON" } else { item.info().name }
+    match item {
+        W6 => "AUTOCANNON",
+        A14 => "SUPERCHARGE",
+        _ => item.info().name,
+    }
 }
 /// Where the shield sectors of a hull begin and end, clockwise from its nose.
 fn sector_bounds(hull: u8) -> &'static [f64] {
@@ -59,7 +63,43 @@ pub struct Camera {
     pub z: f64,
     /// The next picture jumps to the ships instead of gliding there.
     pub fresh: bool,
+    /// The slower ship, which the view follows on each axis while the ships are far apart: 0 or 1.
+    pub anchor: [Option<u8>; 2],
 }
+impl Camera {
+    pub fn at(x: f64, y: f64, z: f64) -> Camera {
+        Camera { x, y, z, fresh: false, anchor: [None; 2] }
+    }
+}
+
+/// The color of a charge from 0 to 1.
+fn charge_ink(u: f64) -> Ink {
+    rgb(if u >= 1.0 { 0x238cff } else if u >= 0.5 { 0xd37aff } else { 0xff831f })
+}
+
+type Ports = &'static [(f64, f64)];
+/// Where flames leave a hull, in pixels of its picture: at the back, on the left edge (the right one mirrors it) and at
+/// the front. In the order of the pictures 17 to 28.
+const NOZZLES: [[Ports; 3]; 12] = [
+    [&[(6.0, 58.0), (9.0, 58.0), (12.0, 58.0)], &[(2.0, 18.0), (1.0, 38.0)], &[(7.0, 0.0), (11.0, 0.0)]],
+    [&[(7.5, 58.0), (14.5, 58.0)], &[(6.0, 18.0), (1.0, 43.0)], &[(8.0, 8.0), (14.0, 8.0)]],
+    [&[(9.0, 58.0), (13.0, 58.0)], &[(1.0, 22.0), (4.0, 41.0)], &[(6.0, 3.0), (16.0, 3.0)]],
+    [&[(8.0, 52.0), (14.0, 52.0)], &[(2.0, 25.0), (0.0, 44.0)], &[(9.0, 5.0), (13.0, 5.0)]],
+    [&[(26.5, 37.0), (37.5, 37.0)], &[(5.0, 22.0), (0.0, 28.0)], &[(24.0, 12.0), (40.0, 12.0)]],
+    [&[(20.0, 38.0), (32.0, 38.0), (44.0, 38.0)], &[(3.0, 24.0), (0.0, 30.0)], &[(25.0, 15.0), (39.0, 15.0)]],
+    [&[(14.0, 34.0), (50.0, 34.0)], &[(1.0, 19.0), (5.0, 25.0)], &[(19.0, 13.0), (45.0, 13.0)]],
+    [&[(7.0, 37.0), (49.0, 37.0)], &[(0.0, 20.0), (1.0, 28.0)], &[(6.0, 7.0), (50.0, 7.0)]],
+    [&[(20.0, 50.0), (25.0, 50.0), (30.0, 50.0)], &[(1.0, 19.0), (0.0, 31.0)], &[(13.0, 4.0), (37.0, 4.0)]],
+    [&[(20.0, 50.0), (25.0, 50.0), (30.0, 50.0)], &[(0.0, 18.0), (0.0, 31.0)], &[(14.0, 3.0), (36.0, 3.0)]],
+    [&[(22.0, 50.0), (28.0, 50.0)], &[(1.0, 18.0), (0.0, 30.0)], &[(14.0, 13.0), (36.0, 13.0)]],
+    [&[(21.0, 42.0), (27.0, 42.0)], &[(3.0, 12.0), (2.0, 34.0)], &[(11.0, 2.0), (37.0, 2.0)]],
+];
+
+/// The crests of the third and fourth faction.
+const CRESTS: [[&str; 11]; 2] = [
+    [".....x.....", "....xxx....", "....xxx....", ".xx..x..xx.", "x..x.x.x..x", "x...xxx...x", ".....x.....", "...xxxxx...", "....xxx....", ".....x.....", ".....x....."],
+    [".....x.....", "....x.x....", "...x...x...", "..x.....x..", ".x.......x.", "xxxxxxxxxxx", ".x...x...x.", "..x..x..x..", "...x.x.x...", "....xxx....", ".....x....."],
+];
 
 /// What the pictures of a fight remember between frames.
 #[derive(Default)]
@@ -173,15 +213,30 @@ impl Ui {
         self.label(subtitle, 640.0, 127.0, DIM, 2.0);
         self.rect(97.0, 167.0, 1086.0, 1.0, EDGE);
     }
+    /// The sign of a faction around a place, `k` times its size.
+    pub fn insignia(&mut self, id: u8, x: f64, y: f64, k: f64) {
+        match id {
+            0 => self.c.picture(LOGO, Some([3.0, 0.0, 103.0, 64.0]), [x - 13.0 * k, y - 8.0 * k, 26.0 * k, 16.0 * k]),
+            1 => self.c.picture(LOGO + 1, Some([10.0, 2.0, 123.0, 57.0]), [x - 13.0 * k, y - 6.0 * k, 26.0 * k, 12.0 * k]),
+            _ => {
+                let ink = faction_ink(id);
+                for (j, row) in CRESTS[usize::from(id) % 2].iter().enumerate() {
+                    for (i, _) in row.bytes().enumerate().filter(|(_, c)| *c == b'x') {
+                        self.rect(x + (i as f64 - 5.0) * k, y + (j as f64 - 5.0) * k, k, k, ink);
+                    }
+                }
+            }
+        }
+    }
     pub fn logo(&mut self, id: u8, x: f64, y: f64, k: f64) {
+        let round = crate::canvas::round;
         if id >= 2 {
-            let ink = faction_ink(id);
-            self.c.save();
-            self.c.translate(x + 158.0 * k, y + 12.0 * k);
-            self.c.scale(k);
-            self.c.title(faction_name(id), 0.0, 0.0, [ink; 7], 6.0, Align::Center, 1.0, 1.0);
-            self.rect(-133.0, 49.0, 266.0, 2.0, ink);
-            self.c.restore();
+            // The dots of the crest are whole pixels at every size.
+            let step = round(5.0 * k).max(1.0);
+            let height = 11.0 * step;
+            let (left, top) = (round(x + (60.0 * k - height) * 0.5), round(y + (65.0 * k - height) * 0.5));
+            self.insignia(id, left + 5.0 * step, top + 5.0 * step, step);
+            self.c.picture(NAMES + usize::from(id) - 2, None, [round(x + 72.0 * k), round(y), round(244.0 * k), round(64.0 * k)]);
         } else {
             let picture = LOGO + id as usize;
             let (w, h) = self.c.size(picture);
@@ -196,9 +251,12 @@ impl Ui {
         self.c.sprite(if gray { GRAY + picture } else { picture }, x, y, w * iw / shape.w, h * ih / shape.h, turn);
     }
     pub fn hull_art(&mut self, id: u8, f: u8, x: f64, y: f64, size: f64) {
+        self.hull_picture(id, f, x, y, size, false);
+    }
+    pub fn hull_picture(&mut self, id: u8, f: u8, x: f64, y: f64, size: f64, gray: bool) {
         let shape = hull(id);
         let k = size / shape.w.max(shape.h);
-        self.ship_sprite(f, id, [x, y, shape.w * k, shape.h * k], 0.0, false);
+        self.ship_sprite(f, id, [x, y, shape.w * k, shape.h * k], 0.0, gray);
     }
 
     pub fn team_name(&self, i: usize) -> &'static str {
@@ -227,14 +285,6 @@ impl Ui {
         self.c.shade([0.0, 280.0, 1280.0, 440.0], 32, |x, y| {
             crate::canvas::gradient((((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length).clamp(0.0, 1.0), &stops)
         });
-        for i in 0..4u8 {
-            let x = f64::from(i) * 273.0;
-            self.c.title(faction_name(i), 143.0 + x, 32.0, [faction_ink(i); 7], 3.0, Align::Center, 0.8, 1.0);
-            if i < 3 {
-                self.rect(280.0 + x, 33.0, 2.0, 19.0, EDGE);
-            }
-        }
-        self.rect(47.0, 76.0, 1170.0, 2.0, rgb(0x324768));
         let chrome = [0xedffff, 0xcee6f5, 0xb7ddff, 0x6ba9d6, 0xfef9da, 0xf3b458, 0xe77332].map(rgb);
         self.c.title("STAR", 61.0, 113.0, [WHITE; 7], 8.0, Align::Left, 2.0, 2.0);
         self.c.title("SKIRMISHERS", 46.0, 194.0, [rgb(0x582e27); 7], 12.0, Align::Left, 3.0, 2.0);
@@ -274,7 +324,7 @@ impl Ui {
         self.rect(0.0, 680.0, 1280.0, 40.0, rgb(0x030612));
         self.rect(30.0, 680.0, 1220.0, 2.0, PAPER);
         self.txt("2264", 39.0, 693.0, PAPER, 2.0);
-        self.txt_right("V 1.11 RUST", 1240.0, 693.0, PAPER, 2.0);
+        self.txt_right("V 1.13 RUST", 1240.0, 693.0, PAPER, 2.0);
         if self.hot(515.0, 683.0, 250.0, 37.0, Ui::mute) {
             self.rect(539.0, 689.0, 202.0, 24.0, EDGE);
         }
@@ -282,25 +332,64 @@ impl Ui {
         self.label(sound, 640.0, 694.0, DIM, 2.0);
     }
 
+    /// Moves the view. Close to each other, both ships stay around its middle. Far apart, it follows one of them on each
+    /// axis, so that nothing jumps when the shortest way between them changes to the other side of the map.
     fn look_at(&mut self, g: &Game, seconds: f64) {
+        let reset = std::mem::take(&mut self.camera.fresh);
+        let cam = &mut self.camera;
         if g.opts.practice {
+            // The view itself never wraps around the map, because the stars behind it would jump.
             let s = g.ship(0);
-            self.camera = Camera { x: s.x, y: s.y, z: 0.5, fresh: false };
+            cam.x = if reset { s.x } else { cam.x + diff(s.x - cam.x, W) };
+            cam.y = if reset { s.y } else { cam.y + diff(s.y - cam.y, H) };
+            cam.z = 0.5;
             return;
         }
-        let mut public = g.ships().filter(|q| q.in_play() && (!q.hidden() || self.solo && q.team == 0));
-        let Some(a) = public.next() else { return };
-        let b = public.next().unwrap_or(a);
-        let d = frame(a.at(), b.at());
-        let cam = &mut self.camera;
-        let scale = 1.12f64.min(430.0 / (d.x.abs() + 70.0)).min(268.0 / (d.y.abs() + 64.0));
-        let ease = 1.0 - (-seconds * 6.0).exp();
-        cam.z = scale.min(cam.z + (scale - cam.z) * ease);
-        let lag = if std::mem::take(&mut cam.fresh) { 0.0 } else { 1.0 - ease };
-        // Bound camera lag during a wrap or reveal so both visible hulls stay in frame.
-        let follow = |now: f64, mid: f64, size: f64, margin: f64| wrap(mid + clamp(diff(now - mid, size) * lag, -margin, margin), size);
-        cam.x = follow(cam.x, a.x + d.x / 2.0, W, 236.0 / cam.z - d.x.abs() / 2.0);
-        cam.y = follow(cam.y, a.y + d.y / 2.0, H, 146.0 / cam.z - d.y.abs() / 2.0);
+        let ease = |rate: f64| 1.0 - (-seconds * rate).exp();
+        let solo = self.solo;
+        let mut visible = g.ships().filter(|q| q.in_play() && (!q.hidden() || solo && q.team == 0));
+        let (first, second) = (visible.next(), visible.next());
+        let obscured = second.is_none() && g.ships().all(Pilot::in_play);
+        let cloaked = 0.3 * 3000.0 / W;
+        let Some(a) = first else {
+            if obscured {
+                cam.z += (cloaked - cam.z) * ease(4.0);
+            }
+            return;
+        };
+        let b = second.unwrap_or(a);
+        let (mut target, mut limit) = (if obscured { cloaked } else { 1.12 }, 1.12f64);
+        for axis in 0..2 {
+            let across = axis == 0;
+            let (size, span, pad, screen) = if across { (W, 430.0, 70.0, 540.0) } else { (H, 268.0, 64.0, 360.0) };
+            let of = |s: &Pilot| if across { (s.x, s.vx) } else { (s.y, s.vy) };
+            let ((pa, va), (pb, vb)) = (of(a), of(b));
+            let now = if across { &mut cam.x } else { &mut cam.y };
+            let anchor = &mut cam.anchor[axis];
+            let sep = diff(pb - pa, size);
+            let (distance, ratio) = (sep.abs(), sep.abs() / size);
+            // The slower ship stays the one to follow until they are close again.
+            if reset || ratio <= 0.2 {
+                *anchor = None;
+            }
+            if ratio > 0.2 && anchor.is_none() {
+                *anchor = Some(u8::from(va.abs() > vb.abs()));
+            }
+            let u = clamp((ratio - 0.2) / 0.27, 0.0, 1.0);
+            let weight = u * u * (3.0 - 2.0 * u);
+            let offset = sep * (1.0 - weight) / 2.0;
+            let focus = if *anchor == Some(1) { pb - offset } else { pa + offset };
+            let lag = diff(*now - focus, size);
+            *now = if reset { focus } else { *now - lag * ease(8.0) };
+            // Goes over to the zoom that shows the whole axis without a sudden stop.
+            let (fit, wide) = (span / (distance * (1.0 + weight) + pad), screen / size);
+            let blend = 0f64.max(0.045 - (fit - wide).abs());
+            target = target.min(fit.max(wide) + blend * blend / 0.18);
+            let far = diff(pa - *now, size).abs().max(diff(pb - *now, size).abs());
+            limit = limit.min((screen / 2.0 - 18.0 * (1.0 - weight)) / far.max(1.0));
+        }
+        let rate = if target < cam.z { 8.0 } else { 4.1 };
+        cam.z = if reset { target } else { limit.min(cam.z + (target - cam.z) * ease(rate)) };
     }
     pub fn point(&self, x: f64, y: f64) -> (f64, f64) {
         let c = &self.camera;
@@ -340,6 +429,9 @@ impl Ui {
             }
             return;
         }
+        if !(-45.0..=585.0).contains(&x) || !(-45.0..=405.0).contains(&y) {
+            return;
+        }
         // From 0 to 4, at 76, 51, 26 and 11 percent.
         let damage = damage_stage(s);
         // A short double wake follows the actual drift, even if the pilot turns to fire.
@@ -376,6 +468,12 @@ impl Ui {
             self.c.circle(x, y, 8.0 + 6.0 * s.jump, ICE);
             self.label(&format!("{:.1}", s.jump), x, y - h / 2.0 - 12.0, WHITE, 1.0);
         }
+        if s.spin > 0.0 {
+            for j in 0..3 {
+                let (a, d) = (time * 7.0 + f64::from(j) * TAU / 3.0, 6.0 + w.max(h) * 0.5);
+                self.star(x + a.cos() * d, y + a.sin() * d, 2.0, ICE);
+            }
+        }
         if s.shield > 0 || s.guard > 0.0 {
             self.c.circle(x, y, w.max(h) * 0.61 + 2.0, if s.guard > 0.0 { GOLD } else { ICE });
         }
@@ -391,9 +489,10 @@ impl Ui {
         self.c.save();
         self.c.translate(x, y);
         self.c.rotate(s.angle + PI / 2.0);
-        self.hull_with_gear(s, fac, team, damage, time, w, h);
+        self.hull_with_gear(s, fac, damage, time, w, h);
         self.c.restore();
-        if self.screen == Screen::Fight && self.mode != Mode::Academy {
+        let inside = (0.0..=540.0).contains(&x) && (0.0..=360.0).contains(&y);
+        if inside && self.screen == Screen::Fight && self.mode != Mode::Academy {
             let mark = self.pilot_name(team);
             let y0 = clamp(y - w.max(h) * 0.56 - 16.0, 2.0, 345.0);
             let x0 = clamp(x, 13.0, 526.0);
@@ -423,11 +522,12 @@ impl Ui {
         }
     }
     /// The ship itself, around its own center and pointing up.
-    #[allow(clippy::too_many_arguments)]
-    fn hull_with_gear(&mut self, s: &Pilot, fac: u8, team: usize, damage: u8, time: f64, w: f64, h: f64) {
+    fn hull_with_gear(&mut self, s: &Pilot, fac: u8, damage: u8, time: f64, w: f64, h: f64) {
         let (z, trim) = (self.camera.z, faction_ink(fac));
         if s.ram > 0.0 {
             let reach = s.item(W15).map_or(0.0, |q| q.r) * z * (s.ram * 9.0).min(1.0);
+            self.c.save();
+            self.c.stretch(0.68 * z, 1.0);
             self.rect(-4.0, -reach, 8.0, reach, rgb(0x4e5c6f));
             self.rect(-2.0, -reach, 3.0, reach, rgb(0xcedae2));
             for u in [-5.0, 4.0] {
@@ -436,40 +536,24 @@ impl Ui {
             self.rect(-9.0, -reach - 3.0, 18.0, 6.0, rgb(0x7b8c98));
             self.rect(-9.0, -reach - 4.0, 18.0, 2.0, WHITE);
             self.rect(-4.0, -reach, 8.0, 2.0, GOLD);
+            self.c.restore();
         }
         if s.charge > 0.0 {
-            let full = s.charge >= 1.0;
-            self.c.disc(0.0, -h / 2.0, 3.0 + 9.0 * z * s.charge, if full { rgb(0x238cff) } else { rgb(0xed6724) });
-            self.c.disc(0.0, -h / 2.0, 2.0 + 6.0 * z * s.charge, if full { PURE } else { GOLD });
+            let core = if s.charge >= 1.0 { PURE } else if s.charge >= 0.5 { rgb(0xffe5ff) } else { GOLD };
+            self.c.disc(0.0, -h / 2.0, 3.0 + 9.0 * z * s.charge, charge_ink(s.charge));
+            self.c.disc(0.0, -h / 2.0, 2.0 + 6.0 * z * s.charge, core);
         }
-        let engine = s.build.levels[S1];
-        if s.thrust && s.jump == 0.0 {
-            let ports: &[f64] = match (s.hull(), fac) {
-                (INTERCEPTOR, _) if engine == 4 => &[-6.0, -2.0, 2.0, 6.0],
-                (INTERCEPTOR | STATION, _) => &[-3.0, 3.0],
-                (_, 0) => &[-9.0, 9.0],
-                (_, 1) => &[-15.0, 0.0, 15.0],
-                (_, 2) => &[-18.0, 18.0],
-                _ => &[-21.0, 21.0],
-            };
-            let back = match (s.hull(), fac) {
-                (INTERCEPTOR, 3) => 0.35,
-                (SHUTTLE, 2) => 0.31,
-                _ => 0.414,
-            };
-            for port in ports {
-                let (d, b) = (port * z, h * back);
-                let l = (12.0 + 4.0 * f64::from(engine) + random() * 9.0) * z;
-                self.rect(d - 2.0 * z, b, 4.0 * z, l * 0.8, trim);
-                self.rect(d - z, b, (2.0 * z).max(1.0), l, side(team));
-                self.rect(d - z, b + z, 2.0 * z, l * 0.6, WHITE);
-            }
-        }
+        self.jet_art(s, fac, time);
         self.ship_sprite(fac, s.hull(), [0.0, 0.0, w, h], 0.0, false);
+        if fac == 3 && s.hull() == STATION && z < 0.65 {
+            let b = -crate::canvas::round(24.0 * z);
+            self.rect(-1.0, b, 2.0, 2.0, rgb(0xfff4ff));
+            self.rect(-2.0, b + 2.0, 4.0, 1.0, rgb(0xd87bff));
+        }
         if s.build.w.contains(&W6) {
             self.c.save();
             self.c.rotate(s.turret - s.angle - PI / 2.0);
-            self.c.scale(z.max(0.65));
+            self.c.scale(z);
             let recoil = if s.cool[W6 as usize] > 0.15 { 2.0 } else { 0.0 };
             for (r, ink) in [(6.0, 0x263341), (5.0, 0x8392a1), (4.0, 0x384759)] {
                 self.c.disc(0.0, 0.0, r, rgb(ink));
@@ -497,6 +581,53 @@ impl Ui {
         }
     }
 
+    /// The flames of the engines, and the small jets of the omni thrusters.
+    fn jet_art(&mut self, s: &Pilot, fac: u8, time: f64) {
+        let omni = s.build.levels[A13];
+        let flying = s.thrust && s.jump == 0.0;
+        if !flying && omni == 0 {
+            return;
+        }
+        let place = 4 * HULL_ORDER.iter().position(|o| *o == s.hull()).unwrap_or(0) + usize::from(fac) % 4;
+        let [aft, edges, nose] = NOZZLES[place];
+        let ((w, h), z) = (self.c.size(17 + place), self.camera.z);
+        let outer = rgb([0x64baff, 0xff602d, 0x9beb3d, 0xbc69ff][usize::from(fac) % 4]);
+        let middle = if fac == 1 { rgb(0xffbd3c) } else { faction_ink(fac) };
+        let boost = if s.omni && omni == 4 { 1.35 } else { 1.0 };
+        let engine = 15.0 + 2.8 * f64::from(s.build.levels[S1]);
+        let mut jet = |(x, y): (f64, f64), turn: f64, power: bool, small: bool| {
+            let c = &mut self.c;
+            c.save();
+            c.translate((x - w / 2.0) * z, (y - h / 2.0) * z);
+            c.rotate(turn);
+            let width = (z * if small { 3.0 } else if s.hull() == INTERCEPTOR { 2.4 } else { 4.0 }).max(0.86);
+            if small && z > 0.39 {
+                c.fine(-width * 0.68, -2.0 * z, width * 1.36, 2.8 * z, rgb(0x45546b));
+                c.fine(-width * 0.42, -z, width * 0.84, 1.4 * z, outer);
+            }
+            if power {
+                let flicker = 2.0 * (time * 41.0 + x).sin() + (79.0 * time + y).sin();
+                let length = (z * if small { 0.68 } else { 1.0 } * (engine + flicker) * boost).max(2.2);
+                for (size, reach, ink) in [(1.0, 1.0, outer), (0.72, 0.72, middle), (0.46, 0.42, rgb(0xfffde6))] {
+                    let d = (width * size).max(0.6);
+                    c.fine(-d / 2.0, -0.9, d, length * reach * 0.63 + 1.0, ink);
+                    c.fine(-d * 0.29, length * reach * 0.6, d * 0.58, length * reach * 0.4, ink);
+                }
+            }
+            c.restore();
+        };
+        if flying {
+            aft.iter().for_each(|p| jet(*p, 0.0, true, false));
+        }
+        if omni > 0 {
+            nose.iter().for_each(|p| jet(*p, PI, s.drive < 0, true));
+            for &(x, y) in edges {
+                jet((x, y), PI / 2.0, s.strafe > 0, true);
+                jet((w - x, y), -PI / 2.0, s.strafe < 0, true);
+            }
+        }
+    }
+
     pub fn battle(&mut self, g: &Game, sec: f64) {
         self.look_at(g, sec);
         self.field(self.camera.x, self.camera.y, g.time);
@@ -515,7 +646,7 @@ impl Ui {
             self.label("ENGAGE", 270.0, 14.0, WHITE, 2.0);
         }
         self.hazard_marks(g);
-        if let Some(after) = g.after {
+        if g.after.is_some() {
             for (i, q) in g.losses.iter().filter(|o| g.time - o.at <= 3.01).enumerate() {
                 let team = q.team as usize;
                 let text = format!("{} {} {} LOST", self.pilot_name(team), self.team_name(team), hull(q.hull).name);
@@ -523,7 +654,6 @@ impl Ui {
                 self.rect(165.0, y - 2.0, 210.0, 11.0, rgba(0x050910db));
                 self.label(&text, 270.0, y, side(team), 1.0);
             }
-            self.label(&format!("{:.1}", f64::from(after) / 120.0), 270.0, 49.0, GOLD, 1.0);
         }
         if g.opts.practice {
             if g.ship(0).hp <= 0.0 {
@@ -549,6 +679,11 @@ impl Ui {
             self.c.restore();
         }
         for p in &g.shots {
+            // Most shots of a long fight are out of view.
+            let (x, y) = self.point(p.x, p.y);
+            if !(-60.0..=600.0).contains(&x) || !(-60.0..=420.0).contains(&y) {
+                continue;
+            }
             let (x, y) = self.moving(p.x, p.y);
             self.c.translate(x, y);
             self.c.rotate(p.vy.atan2(p.vx));
@@ -585,7 +720,9 @@ impl Ui {
         }
         for w in g.waves.iter().filter(|w| w.r > 0.0) {
             let ((x, y), r) = (self.moving(w.x, w.y), w.r * z);
-            if w.visual {
+            if w.item == Some(A12) {
+                self.fireball(x, y, r, w.r / w.max, w.max * z);
+            } else if w.visual {
                 self.c.circle(x, y, r, RED);
             } else {
                 self.c.ring(x, y, r, (z * 12.0).max(2.0), rgba(0x307cee77));
@@ -601,18 +738,69 @@ impl Ui {
         }
     }
 
+    /// The front of a self-destruct, with tongues of fire and sparks.
+    fn fireball(&mut self, x: f64, y: f64, r: f64, progress: f64, most: f64) {
+        let (z, fade) = (self.camera.z, 1.0 - progress);
+        self.c.save();
+        self.c.alpha(fade.max(0.0).powf(0.45));
+        self.c.ring(x, y, r, (z * 11.0 * fade).max(2.0), rgb(0xff281a));
+        self.c.ring(x, y, r * 0.98, (2.0 * z).max(1.0), rgb(0xffb142));
+        for i in 0..94 {
+            let k = f64::from(i);
+            let seed = (47.0 * k + 1.0).sin().powi(2);
+            let (d, reach, thick) = (r * (0.74 + 0.24 * seed), (0.05 + seed * 0.26) * r, (z * fade * (3.0 + seed * 7.0)).max(1.0));
+            self.c.save();
+            self.c.translate(x, y);
+            self.c.rotate(k * TAU / 94.0);
+            self.rect(d - reach, -thick / 2.0, reach, thick, rgb(if i % 3 != 0 { 0xe54115 } else { 0xff7514 }));
+            self.rect(d - reach * 0.6, -thick * 0.27, reach * 0.6, (thick * 0.54).max(1.0), rgb(if i % 4 != 0 { 0xffae24 } else { 0xffed92 }));
+            if i % 3 == 0 {
+                self.rect(d + 4.0 * z, -1.0, (reach * 0.14).max(1.0), 1.0, rgb(0xfff1a1));
+            }
+            self.c.restore();
+        }
+        if progress < 0.47 {
+            self.c.disc(x, y, (0.47 - progress) * most * 0.6, rgb(0xfff7cc));
+        }
+        self.c.restore();
+    }
+
     fn shot_art(&mut self, g: &Game, p: &shared::combat::Shot, z: f64) {
         let owner = usize::from(p.owner).min(1);
         match p.id {
             ShotKind::Item(W9) => {
-                self.c.disc(0.0, 0.0, 5.0, rgb(0x424b57));
-                self.rect(-3.0, -3.0, 7.0, 7.0, rgb(0x9da9b3));
-                let trim = faction_ink(self.faction[owner]);
-                for k in [-5.0, 4.0] {
-                    self.rect(k, -2.0, 2.0, 5.0, trim);
+                self.c.scale((z * 0.87).max(0.41));
+                let rim = rgb([0x71d6ff, 0xff4235, 0x92eb43, 0xc876ff][usize::from(self.faction[owner]) % 4]);
+                let chase = p.mine.is_some_and(|m| m.chase);
+                let lit = (p.age * if chase { 24.0 } else { 8.0 }).sin() > 0.0;
+                for _ in 0..4 {
+                    self.rect(-2.0, -8.0, 4.0, 5.0, rim);
+                    self.rect(-1.0, -8.0, 2.0, 2.0, WHITE);
+                    self.c.rotate(PI / 2.0);
                 }
-                self.rect(-2.0, -2.0, 5.0, 5.0, DARK);
-                self.rect(-1.0, -1.0, 3.0, 3.0, if (p.age * 9.0).sin() > 0.0 { RED } else { rgb(0xa42b2b) });
+                self.c.disc(0.0, 0.0, 6.0, rim);
+                self.c.disc(0.0, 0.0, 4.0, rgb(0x102333));
+                self.rect(-2.0, -2.0, 4.0, 4.0, rgb(if lit { 0xff2821 } else { 0x7b1315 }));
+                if lit {
+                    self.rect(-1.0, -1.0, 2.0, 2.0, rgb(0xff8277));
+                }
+                if chase {
+                    self.rect(-10.0, -1.0, if lit { 6.0 } else { 4.0 }, 2.0, GOLD);
+                }
+            }
+            ShotKind::Item(W17) => {
+                self.c.scale(z.max(0.35));
+                self.rect(-32.0, -1.0, 29.0, 2.0, rgb(0xff6b2a));
+                self.rect(-19.0, -1.0, 18.0, 2.0, GOLD);
+                self.rect(-6.0, -3.0, 10.0, 6.0, rgb(0xb36936));
+                self.rect(-4.0, -2.0, 11.0, 4.0, rgb(0xffe394));
+                self.rect(2.0, -1.0, 7.0, 2.0, WHITE);
+            }
+            ShotKind::Item(W7) => {
+                let r = (p.r * z).max(1.35);
+                self.c.fine(-r * 2.6, -0.5, 2.0 * r, 1.0, side(owner));
+                self.c.disc(0.0, 0.0, r, side(owner));
+                self.c.disc(0.0, 0.0, (r * 0.6).max(0.8), WHITE);
             }
             ShotKind::Item(W11) => {
                 let r = (z * (6.0 + 13.0 * (1.0 - p.age / p.life).max(0.0))).max(3.0);
@@ -630,7 +818,7 @@ impl Ui {
             }
             ShotKind::Item(W10 | W4) => {
                 let shell = p.is(W4);
-                self.c.disc(0.0, 0.0, (p.r * z).max(3.0), if shell { ICE } else if p.full { rgb(0x238cff) } else { GOLD });
+                self.c.disc(0.0, 0.0, (p.r * z).max(3.0), if shell { ICE } else { charge_ink(p.charge.unwrap_or(0.0)) });
                 self.c.disc(0.0, 0.0, (p.r * z * 0.55).max(1.0), if p.faded { rgb(0x9450bf) } else { WHITE });
                 if shell && g.ships().any(|s| s.team != p.owner && !s.hidden() && frame(s.at(), p.at()).d < 85.0) {
                     self.c.circle(0.0, 0.0, 8.0, WHITE);
@@ -805,14 +993,104 @@ impl Ui {
         self.c.restore();
     }
 
-    fn meter(&mut self, name: &str, y: f64, max: f64, now: f64, ink: Ink) {
-        self.c.text(name, 548.0, y, WHITE, 1.0, Align::Left);
-        let hp = name == "HP";
-        for j in 0..(max / 4.0).ceil() as i32 {
-            let x = 571 + j + if hp { 0 } else { j / 4 };
-            let (top, h) = if hp { (2.0, 4.0) } else { (0.0, 7.0) };
-            self.rect(x.into(), y + top, 1.0, h, if f64::from(j * 4) < now { ink } else { rgb(0x364457) });
+    /// The HP with a mark for every ten. A lost part stays white for a moment.
+    fn health(&mut self, s: &Pilot, y: f64, time: f64) {
+        let most = s.cfg().hp;
+        let part = clamp(s.hp / most, 0.0, 1.0);
+        let ink = if s.break_flash > 0.0 {
+            GOLD
+        } else if s.block_flash > 0.0 {
+            rgb(0x51bdff)
+        } else if part < 0.15 {
+            RED
+        } else if part < 0.3 {
+            ORANGE
+        } else {
+            rgb(0x65ed71)
+        };
+        let hurt = s.major_flash > 0.0;
+        self.c.text("HP", 548.0, y, if hurt { RED } else { WHITE }, 1.0, Align::Left);
+        let trail = 0f64.max(s.trail_until - time);
+        let ghost = s.hp + 0f64.max(s.trail_hp - s.hp) * 1f64.min(trail / 0.48);
+        if hurt && (s.major_flash * 38.0).sin() > 0.0 {
+            self.rect(569.0, y - 1.0, 65.0, 9.0, WHITE);
         }
+        // How many of the 62 columns are full up to a value.
+        let columns = |v: f64| (v * 62.0 / most).ceil().clamp(0.0, 62.0);
+        let (full, white) = (columns(s.hp), columns(ghost));
+        self.rect(571.0, y, 62.0, 7.0, rgb(0x354153));
+        self.rect(571.0, y, white.max(full), 7.0, WHITE);
+        self.rect(571.0, y, full, 7.0, ink);
+        let ten = |j: i32| (f64::from(j) * most / 62.0 / 10.0).floor();
+        for j in (1..62).filter(|j| ten(*j) != ten(j - 1)) {
+            self.rect(f64::from(571 + j), y, 1.0, 4.0, DARK);
+        }
+    }
+    fn battery(&mut self, s: &Pilot, y: f64) {
+        self.c.text("BAT", 548.0, y, WHITE, 1.0, Align::Left);
+        for j in 0..(s.cfg().bat / 4.0).ceil() as i32 {
+            let ink = if f64::from(j * 4) < s.energy { 0xff493a } else { 0x364457 };
+            self.rect(f64::from(571 + j + j / 4), y, 1.0, 7.0, rgb(ink));
+        }
+    }
+    fn mine_meter(&mut self, most: usize, laid: usize, y: f64) {
+        let left = most.saturating_sub(laid);
+        let ink = if left == 0 { RED } else if left <= 2 { GOLD } else { JADE };
+        self.rect(547.0, y, 87.0, 18.0, rgb(0x060e19));
+        self.txt("MINES LEFT", 549.0, y + 2.0, WHITE, 1.0);
+        self.txt_right(&left.to_string(), 632.0, y + 2.0, ink, 2.0);
+        for j in 0..most {
+            let (x, end) = (j * 60 / most, (j + 1) * 60 / most);
+            self.rect((549 + x) as f64, y + 12.0, (end - x) as f64 - 1.0, 4.0, if j < left { ink } else { rgb(0x354153) });
+        }
+    }
+    /// One row of the cockpit for each item: its key and its name, or what it does at the moment.
+    fn gear_row(&mut self, s: &Pilot, i: usize, q: &shared::catalog::Spec, laid: usize, y: f64) {
+        let ability = !q.id.is_weapon();
+        let jammed = s.spin > 0.0 && ability;
+        let key = self.binding(i, q.key as usize);
+        self.txt(if jammed { "OFF" } else { cut(&key, 4) }, 549.0, y, GOLD, 1.0);
+        let seconds = |ticks: u32| ticks.div_ceil(120);
+        let mut ink = if jammed {
+            RED
+        } else if s.cool[q.id as usize] > 0.0 || s.energy < q.e {
+            rgb(0x858ca1)
+        } else if ability {
+            ICE
+        } else {
+            WHITE
+        };
+        let name = match q.id {
+            A12 => {
+                self.txt("SD", 578.0, y, if s.armed > 0 { RED } else { ICE }, 1.0);
+                for n in 0..3u8 {
+                    let x = 600.0 + f64::from(n) * 12.0;
+                    self.rect(x - 1.0, y - 1.0, 10.0, 9.0, rgb(0x1c324b));
+                    self.rect(x, y, 8.0, 7.0, rgb(if n < s.armed { 0xff3326 } else { 0x5bfb80 }));
+                    self.rect(x + 1.0, y + 1.0, 4.0, 1.0, WHITE);
+                }
+                return;
+            }
+            // A replacement ship with a smaller launcher can take over more mines than it can lay.
+            W9 if laid > q.n => {
+                ink = GOLD;
+                format!("MINES {laid}/{}", q.n)
+            }
+            A13 if s.omni => {
+                ink = JADE;
+                "OMNI ON".into()
+            }
+            A14 if s.lock_ticks > 0 => {
+                ink = RED;
+                format!("DRAIN {}S", seconds(s.lock_ticks))
+            }
+            A14 if s.boost_ticks > 0 => {
+                ink = JADE;
+                format!("+{}% {}S", s.boost, seconds(s.boost_ticks))
+            }
+            _ => cut(short_name(q.id), 10).into(),
+        };
+        self.txt_right(&name, 632.0, y, ink, 1.0);
     }
 
     fn cockpit(&mut self, g: &Game) {
@@ -822,7 +1100,7 @@ impl Ui {
         let title = match (range, self.mode) {
             (true, _) => "SANDBOX".into(),
             (_, Mode::Academy) => "ACADEMY".into(),
-            _ => format!("SKIRMISH {}/{}", self.record.len() + 1, self.rounds),
+            _ => format!("SKIRMISH {}/{}", self.skirmish(), self.rounds),
         };
         self.label(&title, 590.0, 9.0, PAPER, 1.0);
         let score = self.standing().score;
@@ -836,25 +1114,30 @@ impl Ui {
             }
             if i > 0 && self.solo {
                 if s.hidden() {
-                    self.label("SIGNAL LOST", 590.0, y + 75.0, DIM, 1.0);
+                    self.label("VISION LOST", 590.0, y + 75.0, DIM, 1.0);
                 } else {
                     self.hull_art(s.hull(), self.faction[1], 591.0, y + 67.0, 57.0);
                     self.label(s.build.title(), 590.0, y + 113.0, ink, 1.0);
                 }
                 continue;
             }
-            self.meter("HP", y + 18.0, s.cfg().hp, s.hp, rgb(0x65ed71));
-            self.meter("BAT", y + 28.0, s.cfg().bat, s.energy, rgb(0xff493a));
-            self.shield_dial(s, 562.0, y + 54.0, 13.0);
-            let count = match s.item(W9) {
-                Some(q) => format!("FREE {}", q.n.saturating_sub(g.shots.iter().filter(|p| p.owner as usize == i && p.is(W9) && !p.dead).count())),
-                None => format!("{} KILLS", s.build.kills),
-            };
-            self.txt(&count, 582.0, y + 43.0, GOLD, 1.0);
+            self.health(s, y + 18.0, g.time);
+            self.battery(s, y + 28.0);
+            let mines = s.item(W9).map(|q| q.n);
+            let laid = if mines.is_some() { g.shots.iter().filter(|p| p.owner == s.team && p.is(W9) && !p.dead).count() } else { 0 };
+            if let Some(n) = mines {
+                self.mine_meter(n, laid, y + 37.0);
+            }
+            // The meter for mines moves everything below it.
+            let with = |with, without| y + if mines.is_some() { with } else { without };
+            self.shield_dial(s, 562.0, with(67.0, 54.0), if mines.is_some() { 11.0 } else { 13.0 });
+            self.txt(&format!("{} KILLS", s.build.kills), 582.0, with(57.0, 43.0), GOLD, 1.0);
             let status = if s.hp <= 0.0 {
                 "LOST".into()
             } else if s.jump > 0.0 {
                 "IN JUMP".into()
+            } else if s.spin > 0.0 {
+                format!("JAM {}", s.spin.ceil())
             } else if s.cloak > 0.0 {
                 "CLOAK".into()
             } else if s.shield > 0 {
@@ -868,17 +1151,16 @@ impl Ui {
             } else {
                 "READY".to_string()
             };
-            self.txt(&status, 582.0, y + 56.0, ICE, 1.0);
+            self.txt(&status, 582.0, with(69.0, 56.0), ICE, 1.0);
+            let (first, step) = if mines.is_some() { (80.0, 8.0) } else { (71.0, 9.0) };
             for (j, q) in s.gear().iter().enumerate() {
-                let row = y + 71.0 + 9.0 * j as f64;
-                let ink = if s.cool[q.id as usize] > 0.0 || s.energy < q.e { rgb(0x858ca1) } else if q.id.is_weapon() { WHITE } else { ICE };
-                self.txt(cut(&self.binding(i, q.key as usize), 4), 549.0, row, GOLD, 1.0);
-                self.txt_right(cut(short_name(q.id), 10), 632.0, row, ink, 1.0);
+                self.gear_row(s, i, q, laid, y + first + step * j as f64);
             }
-            self.label(s.build.title(), 590.0, y + if range { 258.0 } else { 135.0 }, ink, 1.0);
+            if !range || s.gear().len() < 23 {
+                self.label(s.build.title(), 590.0, if range { y + 264.0 } else { with(136.0, 135.0) }, ink, 1.0);
+            }
             if range {
-                self.label(&format!("KILLS {}", g.destroyed), 590.0, 295.0, GOLD, 1.0);
-                self.label("ESC  REFIT", 590.0, 306.0, ICE, 1.0);
+                self.label("ESC  REFIT", 590.0, 303.0, ICE, 1.0);
             }
         }
         self.label(if self.mode == Mode::Online { "MENU" } else { "PAUSE" }, 590.0, 330.0, DIM, 1.0);

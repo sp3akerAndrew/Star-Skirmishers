@@ -22,4 +22,5 @@ function Build($package, $buildProfile, $name, $page) {
 
 Build light light star-skirmishers-light ($Public ? 'index.html' : 'light.html')
 if ($Bevy -and -not $Public) { Build client web star-skirmishers index.html }
+Copy-Item sound/sounds.bin $out
 Get-ChildItem $out | Select-Object Name, Length

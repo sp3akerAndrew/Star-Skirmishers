@@ -43,7 +43,7 @@ pub fn round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-const PICTURES: [(usize, &[u8]); 20] = [
+const PICTURES: [(usize, &[u8]); 34] = [
     (6, include_bytes!("../../../art/6.png")),
     (7, include_bytes!("../../../art/7.png")),
     (8, include_bytes!("../../../art/8.png")),
@@ -64,6 +64,20 @@ const PICTURES: [(usize, &[u8]); 20] = [
     (26, include_bytes!("../../../art/26.png")),
     (27, include_bytes!("../../../art/27.png")),
     (28, include_bytes!("../../../art/28.png")),
+    (29, include_bytes!("../../../art/29.png")),
+    (30, include_bytes!("../../../art/30.png")),
+    (31, include_bytes!("../../../art/31.png")),
+    (32, include_bytes!("../../../art/32.png")),
+    (33, include_bytes!("../../../art/33.png")),
+    (34, include_bytes!("../../../art/34.png")),
+    (35, include_bytes!("../../../art/35.png")),
+    (36, include_bytes!("../../../art/36.png")),
+    (37, include_bytes!("../../../art/37.png")),
+    (38, include_bytes!("../../../art/38.png")),
+    (39, include_bytes!("../../../art/39.png")),
+    (40, include_bytes!("../../../art/40.png")),
+    (41, include_bytes!("../../../art/41.png")),
+    (42, include_bytes!("../../../art/42.png")),
 ];
 /// The two large sheets, of which only these parts are used: logo, column of weapons, and missile, as x, y, w and h.
 const SHEETS: [(&[u8], [[usize; 4]; 3]); 2] = [
@@ -72,7 +86,10 @@ const SHEETS: [(&[u8], [[usize; 4]; 3]); 2] = [
 ];
 
 /// Pictures by number: those of the art folder, then the ones made from them.
-pub const GRAY: usize = 40;
+/// The names of the third and fourth faction.
+pub const NAMES: usize = 29;
+/// How players see their own cloaked ship: this many places after its usual picture.
+pub const GRAY: usize = 14;
 pub const LOGO: usize = 70;
 pub const WEAPONS: usize = 72;
 pub const MISSILE: usize = 74;
@@ -145,16 +162,7 @@ impl Atlas {
     fn build() -> Atlas {
         let mut parts: Vec<(usize, Sheet)> = Vec::new();
         for (i, bytes) in PICTURES {
-            let sheet = Sheet::read(bytes);
-            if i >= 17 {
-                // How the player sees their own cloaked ship.
-                let gray = |[r, g, b, a]: [u8; 4]| {
-                    let v = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) * 1.45;
-                    [v.min(255.0) as u8, v.min(255.0) as u8, v.min(255.0) as u8, a]
-                };
-                parts.push((GRAY + i, Sheet { data: sheet.data.clone(), ..sheet }.map(gray)));
-            }
-            parts.push((i, sheet));
+            parts.push((i, Sheet::read(bytes)));
         }
         for (i, (bytes, [logo, weapons, missile])) in SHEETS.into_iter().enumerate() {
             let sheet = Sheet::read(bytes);
@@ -287,8 +295,11 @@ impl Canvas {
         self.pose.m = [a, b, c, d, a * x + c * y + e, b * x + d * y + f];
     }
     pub fn scale(&mut self, k: f64) {
+        self.stretch(k, k);
+    }
+    pub fn stretch(&mut self, x: f64, y: f64) {
         let [a, b, c, d, e, f] = self.pose.m;
-        self.pose.m = [a * k, b * k, c * k, d * k, e, f];
+        self.pose.m = [a * x, b * x, c * y, d * y, e, f];
     }
     pub fn rotate(&mut self, r: f64) {
         let ([a, b, c, d, e, f], (s, k)) = (self.pose.m, r.sin_cos());
@@ -389,6 +400,11 @@ impl Canvas {
     pub fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, ink: Ink) {
         let (u, v) = self.blank();
         self.stamp(Region { x: u, y: v, w: 0.0, h: 0.0 }, [round(x), round(y), round(w), round(h)], ink);
+    }
+    /// A rectangle that may lie between the pixels of the art.
+    pub fn fine(&mut self, x: f64, y: f64, w: f64, h: f64, ink: Ink) {
+        let (u, v) = self.blank();
+        self.stamp(Region { x: u, y: v, w: 0.0, h: 0.0 }, [x, y, w, h], ink);
     }
     /// A small square that moves.
     pub fn speck(&mut self, x: f64, y: f64, size: f64, ink: Ink) {

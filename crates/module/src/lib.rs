@@ -70,7 +70,7 @@ fn pick_faction(ctx: &ReducerContext, faction: u8) -> Result<(), String> {
         return Err("NO SUCH FACTION".into());
     }
     if mark_ready(ctx, Seat { faction: Some(faction), ..mine }) {
-        start_design(ctx, room, false)?;
+        start_design(ctx, room)?;
     }
     Ok(())
 }
@@ -80,9 +80,6 @@ fn pick_faction(ctx: &ReducerContext, faction: u8) -> Result<(), String> {
 fn submit_fleet(ctx: &ReducerContext, edits: Vec<u8>, lead: u8) -> Result<(), String> {
     let (mine, room) = current(ctx, Some(Phase::Design))?;
     let edits: Vec<Edit> = shared::decode(&edits).ok_or("THESE CHANGES CANNOT BE READ")?;
-    if room.replaying && !edits.is_empty() {
-        return Err("NO PURCHASES IN A REPLAY".into());
-    }
     let row = fleet_row(ctx, ctx.sender())?;
     let draft = design(&read_fleet(&row.base)?, &edits, lead.into())?;
     ctx.db.fleet().player().update(FleetRow { draft: encode(&draft), lead, ..row });

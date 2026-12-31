@@ -99,9 +99,16 @@ fn input(
         }
     }
     for b in buttons.read() {
-        if b.button == MouseButton::Left && b.state == ButtonState::Pressed {
-            ui.click();
-        }
+        // The numbers that browsers use.
+        let button = match b.button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+            MouseButton::Back => 3,
+            MouseButton::Forward => 4,
+            MouseButton::Other(_) => continue,
+        };
+        if b.state == ButtonState::Pressed { ui.mouse_down(button) } else { ui.mouse_up(button) }
     }
     for t in touches.read() {
         if t.phase == bevy::input::touch::TouchPhase::Started {
@@ -131,7 +138,7 @@ fn picture(
     let sec = measure::still(&mut commands).unwrap_or(time.delta_secs_f64());
     #[cfg(not(feature = "measure"))]
     let sec = time.delta_secs_f64();
-    ui.frame(sec.min(0.1));
+    ui.frame(sec);
     show::show(&ui.c, &screen, &mut meshes);
     ui.picture_drawn(time.delta_secs_f64() * 1000.0, began);
     let now = (ui.zoom(), ui.over_target());

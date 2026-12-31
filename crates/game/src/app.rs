@@ -13,7 +13,7 @@ use crate::training::{Demo, Outcome, Training};
 use shared::catalog::{Item, INTERCEPTOR};
 use shared::combat::{Game, Keys, Options};
 use shared::cpu::autopilot;
-use shared::fleet::{build_cpu, income, standing, Fleet, Seen, Standing};
+use shared::fleet::{build_cpu, income, standing, Fleet, Seen, Standing, STYLES, TIE};
 use shared::math::DT;
 use std::collections::{BTreeMap, HashSet};
 
@@ -40,7 +40,8 @@ pub struct Target {
 #[derive(Clone, Copy, Debug)]
 pub enum Task {
     Design,
-    Deploy { mid: bool },
+    /// Sends a reserve in the middle of a fight.
+    Deploy,
     Edit,
 }
 pub struct Draft {
@@ -56,10 +57,13 @@ pub struct Report {
     pub items: u32,
 }
 
-pub const ACTIONS: usize = 11;
+pub const ACTIONS: usize = shared::KEY_COUNT as usize;
 const DEFAULT_KEYS: [[&str; ACTIONS]; 2] = [
-    ["KeyW", "KeyA", "KeyD", "KeyF", "KeyG", "KeyH", "KeyT", "KeyV", "KeyB", "Digit1", "KeyC"],
-    ["ArrowUp", "ArrowLeft", "ArrowRight", "Numpad4", "Numpad5", "Numpad6", "Numpad8", "Numpad1", "Numpad2", "NumpadSubtract", "Numpad3"],
+    ["KeyW", "KeyA", "KeyD", "KeyF", "KeyG", "KeyH", "KeyT", "KeyV", "KeyB", "Digit1", "KeyC", "KeyS"],
+    [
+        "ArrowUp", "ArrowLeft", "ArrowRight", "Numpad4", "Numpad5", "Numpad6", "Numpad8", "Numpad1", "Numpad2", "NumpadSubtract", "Numpad3",
+        "ArrowDown",
+    ],
 ];
 const RESERVED: [&str; 4] = ["Escape", "Tab", "KeyM", "Backquote"];
 
@@ -90,7 +94,7 @@ pub struct Ui {
 
     pub faction: [u8; 2],
     pub fleets: Vec<Fleet>,
-    /// The winner of each skirmish so far.
+    /// The winner of each skirmish so far, or `TIE`.
     pub record: Vec<u8>,
     /// Of the skirmish that ended last. Nobody wins if both fleets are gone.
     pub winner: Option<u8>,
@@ -102,7 +106,6 @@ pub struct Ui {
     pub selections: [Option<u8>; 2],
     pub drafts: [Option<Draft>; 2],
     pub replacements: [Option<usize>; 2],
-    pub replaying: bool,
     pub deploying: bool,
     pub game: Option<Game>,
     /// Enemy ships by slot, or by hull and name in an online match.
@@ -112,6 +115,8 @@ pub struct Ui {
     pub training: Training,
     pub completed: Vec<usize>,
     pub demo: Option<Demo>,
+    /// When the current demonstration began.
+    pub demo_start: f64,
 
     pub particles: Vec<Particle>,
     pub bursts: Vec<Burst>,
@@ -145,7 +150,17 @@ fn default_keys() -> [Vec<String>; 2] {
     DEFAULT_KEYS.map(|row| row.map(String::from).to_vec())
 }
 fn saved_keys() -> Option<[Vec<String>; 2]> {
-    let rows: [Vec<String>; 2] = serde_json::from_str(&platform::load("ss11-bindings")?).ok()?;
+    complete_keys(serde_json::from_str(&platform::load("ss11-bindings")?).ok()?)
+}
+/// Older versions saved fewer keys. The new ones get their usual key, or another one if that is taken.
+fn complete_keys(mut rows: [Vec<String>; 2]) -> Option<[Vec<String>; 2]> {
+    for i in 0..2 {
+        while (10..ACTIONS).contains(&rows[i].len()) {
+            let usual = DEFAULT_KEYS[i][rows[i].len()];
+            let free = [usual, "KeyZ", "KeyX", "KeyQ", "Digit9", "KeyU"].into_iter().find(|k| !rows.iter().flatten().any(|r| r == k))?;
+            rows[i].push(free.into());
+        }
+    }
     let all: HashSet<&String> = rows.iter().flatten().collect();
     let good = rows.iter().all(|r| r.len() == ACTIONS) && all.len() == 2 * ACTIONS && !all.iter().any(|k| RESERVED.contains(&k.as_str()));
     good.then_some(rows)
@@ -161,7 +176,7 @@ fn spare_keys(bindings: &[Vec<String>; 2]) -> Vec<String> {
             keys.push(k);
         }
     }
-    keys.truncate(13);
+    keys.truncate(17);
     keys
 }
 /// The letter or digit of a key.
@@ -181,9 +196,9 @@ impl Ui {
             screen: Screen::Home, last_screen: Screen::Home, paused_at: Screen::Fight, mode: Mode::Standard, solo: true, skill: 1, rounds: 5,
             setup: Setup::custom(), previous_setup: Setup::custom(), return_range: false, prefs, faction: [0, 1],
             fleets: Vec::new(), record: Vec::new(), winner: None, queue: Vec::new(), open: [0; 2], style: 0, seen: Seen::default(), hand: None,
-            selections: [Some(0), None], drafts: [None, None], replacements: [None; 2], replaying: false, deploying: false, game: None,
+            selections: [Some(0), None], drafts: [None, None], replacements: [None; 2], deploying: false, game: None,
             intel: Default::default(), bay: crate::bay::Bay::new(), training: Training::default(), completed: crate::training::completed(),
-            demo: None, particles: Vec::new(), bursts: Vec::new(), rumble: 0.0, camera: Camera { x: 0.0, y: 0.0, z: 1.0, fresh: true },
+            demo: None, demo_start: 0.0, particles: Vec::new(), bursts: Vec::new(), rumble: 0.0, camera: Camera { fresh: true, ..Camera::at(0.0, 0.0, 1.0) },
             hazards: Hazards::default(), extra_keys: spare_keys(&bindings), bindings, keys: HashSet::new(), pending: HashSet::new(),
             pressed: HashSet::new(), capture: None, online: Online::new(), feedback: Feedback::new(), key_late: 0.0, graphics_chip: true, direct: false,
             #[cfg(feature = "measure")]
@@ -193,6 +208,10 @@ impl Ui {
 
     pub fn standing(&self) -> Standing {
         standing(&self.record, self.rounds)
+    }
+    /// The number of the current skirmish. Ties do not count.
+    pub fn skirmish(&self) -> usize {
+        self.standing().played + 1
     }
     pub fn mute(&mut self) {
         self.sound.on = !self.sound.on;
@@ -241,7 +260,7 @@ impl Ui {
     pub fn binding(&self, i: usize, k: usize) -> String {
         let code = self.bindings[i].get(k).or_else(|| self.extra_keys.get(k.wrapping_sub(ACTIONS))).map_or("?", String::as_str);
         let short = match code {
-            "Space" => "SPACE", "Backspace" => "BKSP", "BracketLeft" => "LBRK", "BracketRight" => "RBRK", "ControlLeft" => "LCTRL",
+            "Mouse0" => "LMB", "Mouse1" => "MMB", "Mouse2" => "RMB", "Mouse3" => "MB4", "Mouse4" => "MB5", "Space" => "SPACE", "Backspace" => "BKSP", "BracketLeft" => "LBRK", "BracketRight" => "RBRK", "ControlLeft" => "LCTRL",
             "ControlRight" => "RCTRL", "Semicolon" => "SEMI", "Backslash" => "BSL", "Slash" => "SL", "Period" => "DOT", "Comma" => "CMMA",
             "Quote" => "QUOT", "Backquote" => "TICK", "CapsLock" => "CAPS", "Delete" => "DEL", "NumpadAdd" => "N+", "NumpadSubtract" => "N-",
             "NumpadEnter" => "NENT", "NumpadDecimal" => "N.", "AltLeft" => "LALT", "AltRight" => "RALT", "ShiftLeft" => "LSHFT",
@@ -332,6 +351,7 @@ impl Ui {
             return;
         }
         self.keys.clear();
+        self.pending.clear();
         self.pressed.clear();
         self.log_event(&["focus lost"]);
         if self.mode != Mode::Online && matches!(self.screen, Screen::Launch | Screen::Fight) {
@@ -361,6 +381,13 @@ impl Ui {
         }
         if code == "Tab" {
             return if self.screen == Screen::Controls { self.go(self.last_screen) } else { self.controls() };
+        }
+        if matches!(code, "Enter" | "NumpadEnter") {
+            match self.screen {
+                Screen::Results => return self.next_outcome(),
+                Screen::ResumeReady => return self.resume_battle(),
+                _ => {}
+            }
         }
         match self.screen {
             Screen::Choose => return self.choose_key(code),
@@ -419,6 +446,31 @@ impl Ui {
     pub fn over_target(&self) -> bool {
         self.underneath().is_some()
     }
+    /// A button of the mouse, with the numbers that browsers use: 0 left, 1 middle, 2 right, 3 and 4 on the side.
+    pub fn mouse_down(&mut self, button: u8) {
+        let code = format!("Mouse{button}");
+        if button > 4 {
+        } else if self.capture.is_some() {
+            self.bind(&code);
+        } else if self.screen != Screen::Fight || button == 0 && self.over_target() {
+            if button == 0 {
+                self.click();
+            }
+        } else {
+            self.sound.unlock();
+            self.log_key(&code, 1);
+            self.pressed.insert(code.clone());
+            self.pending.insert(code.clone());
+            self.keys.insert(code);
+        }
+    }
+    pub fn mouse_up(&mut self, button: u8) {
+        let code = format!("Mouse{button}");
+        if self.pressed.remove(&code) {
+            self.keys.remove(&code);
+            self.log_key(&code, 0);
+        }
+    }
     pub fn click(&mut self) {
         self.sound.unlock();
         if let Some(i) = self.underneath() {
@@ -454,7 +506,6 @@ impl Ui {
 
     /// A new match with the chosen factions.
     pub fn start(&mut self) {
-        self.replaying = false;
         self.bay.modal = None;
         self.intel = Default::default();
         self.faction = self.selections.map(|s| s.unwrap_or_else(|| (random() * 4.0) as u8));
@@ -466,36 +517,31 @@ impl Ui {
             self.fleets[0] = Fleet { cash: 99999, ..Fleet::new(99999, 1, self.setup.free, Some(self.faction[0])) };
             return self.start_bay(0);
         }
-        self.style = (random() * 12.0) as usize;
+        self.style = (random() * STYLES as f64) as usize;
         self.seen = Seen::default();
-        self.next_round(false);
+        self.next_round();
     }
-    fn next_round(&mut self, replay: bool) {
-        self.replaying = replay;
+    fn next_round(&mut self) {
         self.game = None;
-        if !replay {
-            for i in 0..2 {
-                let first = self.record.is_empty() && self.mode == Mode::Custom;
-                self.fleets[i].cash += if first { self.setup.credits } else { income(&self.record, i as u8) };
-            }
-            if self.solo {
-                build_cpu(&mut self.fleets[1], self.style, self.record.len() + 1, self.seen, self.skill);
-            }
+        for i in 0..2 {
+            let first = self.record.is_empty() && self.mode == Mode::Custom;
+            self.fleets[i].cash += if first { self.setup.credits } else { income(&self.record, i as u8) };
         }
         if self.solo {
+            build_cpu(&mut self.fleets[1], self.style, self.record.len() + 1, self.seen, self.skill);
             self.open[1] = self.fleets[1].first().unwrap_or(0);
         }
-        self.queue = if self.solo { vec![0] } else if self.record.len() % 2 == 1 { vec![1, 0] } else { vec![0, 1] };
+        self.queue = if self.solo { vec![0] } else if self.standing().played % 2 == 1 { vec![1, 0] } else { vec![0, 1] };
         self.drafts = [None, None];
         self.replacements = [None; 2];
-        self.next_pilot(replay);
+        self.next_pilot();
     }
-    fn next_pilot(&mut self, replay: bool) {
+    fn next_pilot(&mut self) {
         if self.queue.is_empty() {
             return self.go(Screen::Ready);
         }
         let i = self.queue.remove(0);
-        if replay { self.hand_off(i, Task::Deploy { mid: false }, "DEPLOYMENT") } else { self.hand_off(i, Task::Design, "DESIGN BAY") }
+        self.hand_off(i, Task::Design, "DESIGN BAY");
     }
     /// With two pilots at one screen, the other one has to look away first.
     fn hand_off(&mut self, i: usize, task: Task, place: &'static str) {
@@ -508,8 +554,7 @@ impl Ui {
     fn run_task(&mut self, i: usize, task: Task) {
         match task {
             Task::Design => self.start_bay(i),
-            Task::Deploy { mid } => self.deploy_screen(i, mid),
-            Task::Edit if self.replaying => self.deploy_screen(i, false),
+            Task::Deploy => self.deploy_screen(i, true),
             Task::Edit => {
                 self.start_bay(i);
                 if let Some(d) = self.drafts[i].take() {
@@ -548,7 +593,7 @@ impl Ui {
         } else {
             self.drafts[dock] = Some(Draft { undo: std::mem::take(&mut self.bay.undo), base: self.bay.base.clone(), slot });
             self.open[dock] = slot;
-            self.next_pilot(self.replaying);
+            self.next_pilot();
         }
     }
     fn needs(&self) -> Vec<usize> {
@@ -562,7 +607,7 @@ impl Ui {
             self.replacements[1] = self.game.as_ref().and_then(|g| g.reserves(1).next()).map(|s| s.slot as usize);
             return self.replacement();
         }
-        self.hand_off(i, Task::Deploy { mid: true }, "REINFORCEMENT");
+        self.hand_off(i, Task::Deploy, "REINFORCEMENT");
     }
     fn replacement(&mut self) {
         if let Some(i) = self.next_need() {
@@ -580,7 +625,7 @@ impl Ui {
         self.launch();
     }
     fn edit_draft(&mut self, i: usize) {
-        self.hand_off(i, Task::Edit, if self.replaying { "CHANGE SELECTION" } else { "SHIP DESIGN" });
+        self.hand_off(i, Task::Edit, "SHIP DESIGN");
     }
     fn begin(&mut self) {
         self.fleets.iter_mut().for_each(Fleet::commit);
@@ -597,8 +642,7 @@ impl Ui {
         Options { rocks: self.setup.rocks as u32, moon: [None, Some(true), Some(false)][self.setup.moon as usize], ..Options::default() }
     }
     fn launch(&mut self) {
-        self.replaying = false;
-        self.camera.z = 1.0;
+        self.camera = Camera { fresh: true, ..Camera::at(0.0, 0.0, 1.0) };
         self.timer = 2.5;
         self.go(Screen::Launch);
     }
@@ -610,18 +654,16 @@ impl Ui {
             self.seen.outranged = true;
         }
         self.winner = g.winner;
-        self.record.extend(g.winner);
+        self.record.push(g.winner.unwrap_or(TIE));
         self.go(Screen::Results);
     }
     fn next_outcome(&mut self) {
         if self.mode == Mode::Online {
             self.online_next();
-        } else if self.winner.is_none() {
-            self.next_round(true);
         } else if self.standing().complete {
-            self.start();
+            self.choose(self.solo);
         } else {
-            self.next_round(false);
+            self.next_round();
         }
     }
     /// Notes what each side has seen of the other, and keeps the kills with the ships of the fleet.
@@ -680,17 +722,21 @@ impl Ui {
 
     /// One picture. `sec` is the time since the last one.
     pub fn frame(&mut self, sec: f64) {
+        // On a slow screen the three seconds after a loss still take three seconds.
+        let after = self.screen == Screen::Fight && self.mode != Mode::Online && self.game.as_ref().is_some_and(|g| g.after.is_some());
+        let time = sec.clamp(0.0, if after { 3.0 } else { 0.1 });
+        let sec = time.min(0.1);
         for (key, down) in platform::touched() {
             self.touch(key, down);
         }
-        self.clock += sec;
+        self.clock += time;
         #[cfg(feature = "measure")]
         self.bench_frame();
         self.poll_online();
         self.poll_feedback();
         #[cfg(feature = "measure")]
         measure::lap(measure::Step::Network);
-        self.tick(sec);
+        self.tick(time);
         self.log_picture(sec);
         #[cfg(feature = "measure")]
         measure::lap(measure::Step::Effects);
@@ -863,11 +909,9 @@ impl Ui {
 
     fn ready_view(&mut self) {
         let mid = self.screen == Screen::ResumeReady;
-        let title = if mid { "REINFORCEMENTS READY".into() } else { format!("SKIRMISH {} READY", self.record.len() + 1) };
+        let title = if mid { "REINFORCEMENTS READY".into() } else { format!("SKIRMISH {} READY", self.skirmish()) };
         let (sub, back) = if mid {
             ("NO PURCHASES DURING BATTLE", "CHANGE SELECTION")
-        } else if self.replaying {
-            ("REPAIRED FLEETS / NO ADDITIONAL INCOME", "CHANGE LEAD SHIP")
         } else {
             ("FLEET PURCHASES COMMIT WHEN THE SKIRMISH BEGINS.", "GO BACK TO SHIP DESIGN")
         };
@@ -944,7 +988,8 @@ impl Ui {
         let (f, ink, cx) = (&shared::catalog::FACTIONS[i as usize], faction_ink(i), x + 144.0);
         self.panel(x, 139.0, 288.0, 302.0, EDGE, crate::canvas::rgba(0x060d1ee8));
         self.rect(x + 2.0, 139.0, 284.0, 4.0, ink);
-        self.c.bold(f.name, cx, 166.0, ink, 4.0);
+        let (k, left) = if i == 0 { (0.62, 207.0) } else { (0.79, 158.0) };
+        self.logo(i, cx - left * k, 177.0 - 32.0 * k, k);
         self.c.shade([x + 4.0, 200.0, 280.0, 151.0], 16, |px, py| {
             let d = shared::math::dist(px - cx, py - 277.0);
             ink.fade((37.0 * (1.0 - (d - 4.0) / 125.0).clamp(0.0, 1.0)) as u8)
@@ -961,24 +1006,24 @@ impl Ui {
     }
     fn pass_view(&mut self) {
         let Some((i, task, place)) = self.hand else { return self.go(Screen::Home) };
-        self.shade_title(&format!("PASS TO PILOT {}", i + 1), &format!("SKIRMISH {} / {place}", self.record.len() + 1));
+        self.shade_title(&format!("PASS TO PILOT {}", i + 1), &format!("SKIRMISH {} / {place}", self.skirmish()));
         let f = self.faction[i];
         self.logo(f, 640.0 - if f > 0 { 237.0 } else { 311.0 }, 261.0, 1.5);
         self.label("OTHER PILOT, LOOK AWAY UNTIL THE NEXT HANDOFF.", 640.0, 433.0, DIM, 2.0);
         self.button(&format!("PILOT {} READY", i + 1), [407.0, 516.0, 466.0, 76.0], side(i), 4.0, move |ui| ui.run_task(i, task));
     }
     fn results_view(&mut self) {
-        let Standing { score, winner, complete, offer } = self.standing();
-        let decided = winner.filter(|_| self.winner.is_some());
+        let Standing { score, winner, complete, offer, played } = self.standing();
+        let decided = winner.filter(|_| self.winner.is_some() && (offer || complete));
         let (title, sub) = match self.winner {
-            None => ("MUTUAL DESTRUCTION".into(), "REPLAY WITH REPAIRED FLEETS AND NO NEW CREDITS".into()),
+            None => ("SKIRMISH TIED".into(), "BOTH FLEETS LOST / NO POINT AWARDED / RETURN TO DESIGN BAY".into()),
             Some(w) => {
-                let (w, n) = (w as usize, self.record.len());
+                let w = w as usize;
                 let title = match decided {
                     Some(m) => format!("{} WINS THE MATCH", self.full_name(m as usize)),
-                    None => format!("{} WINS", self.full_name(w)),
+                    None => format!("{} WINS THE SKIRMISH", self.full_name(w)),
                 };
-                (title, format!("SKIRMISH {n} / {} / {} VICTORY", self.full_name(w), self.team_name(w)))
+                (title, format!("SKIRMISH {played} / {} / {} VICTORY", self.full_name(w), self.team_name(w)))
             }
         };
         self.shade_title(&title, &sub);
@@ -988,17 +1033,24 @@ impl Ui {
             self.logo(f, x - if f > 0 { 158.0 } else { 207.0 }, 207.0, 1.0);
             self.label(&self.full_name(i), x, 284.0, side(i), 2.0);
             self.label(&score[i].to_string(), x, 311.0, side(i), 12.0);
-            if self.winner.is_some() && !complete {
+            if !complete {
                 self.label(&format!("NEXT GRANT  +{} CR", income(&self.record, i as u8)), x, 439.0, WHITE, 2.0);
             }
         }
         self.label("-", 640.0, 331.0, PAPER, 6.0);
         for k in 0..self.rounds {
             let x = 613.0 - 34.0 * (self.rounds as f64 - 1.0) + 68.0 * k as f64;
-            self.panel(x, 491.0, 54.0, 14.0, EDGE, self.record.get(k).map_or(DARK, |w| side(*w as usize)));
+            let won = self.record.iter().filter(|w| **w != TIE).nth(k).map(|w| *w as usize);
+            self.panel(x, 491.0, 54.0, 14.0, EDGE, won.map_or(DARK, |w| faction_ink(self.faction[w])));
+            if let Some(w) = won.filter(|_| self.faction[0] == self.faction[1]) {
+                self.label(self.pilot_name(w), x + 27.0, 494.0, DARK, 1.0);
+            }
+        }
+        if self.record.len() > played {
+            self.label(&format!("TIES {}", self.record.len() - played), 640.0, 521.0, DIM, 2.0);
         }
         let draw = self.winner.is_none();
-        let text = if draw { "REPLAY SKIRMISH" } else if complete { "PLAY AGAIN" } else if offer { "CONTINUE FIGHTING" } else { "NEXT SKIRMISH" };
+        let text = if draw { "NEXT SKIRMISH" } else if complete { "PLAY AGAIN" } else if offer { "CONTINUE FIGHTING" } else { "NEXT SKIRMISH" };
         self.button(text, [141.0, 560.0, 578.0, 65.0], ICE, 4.0, Ui::next_outcome);
         let leave = if offer && !draw { "END MATCH" } else { "MAIN MENU" };
         self.button(leave, [760.0, 560.0, 380.0, 65.0], PAPER, 3.0, |ui| ui.go(Screen::Home));
@@ -1008,29 +1060,30 @@ impl Ui {
     }
     fn controls_view(&mut self) {
         let sub = if self.capture.is_some() {
-            "PRESS A KEY. ESC CANCELS. TAB, M AND TICK ARE RESERVED. DUPLICATE KEYS SWAP."
+            "PRESS A KEY OR MOUSE BUTTON. ESC CANCELS. DUPLICATES SWAP."
         } else {
-            "CLICK A KEY TO REBIND IT. SOLO ACCEPTS BOTH LAYOUTS."
+            "SELECT A CONTROL THEN PRESS A KEY OR MOUSE BUTTON. SOLO ACCEPTS BOTH LAYOUTS."
         };
         self.shade_title("CONTROLS", sub);
         self.label("PILOT 1", 649.0, 188.0, ICE, 2.0);
         self.label("PILOT 2", 955.0, 188.0, ORANGE, 2.0);
         let names = [
             "THRUST", "TURN LEFT", "TURN RIGHT", "WEAPON 1", "WEAPON 2", "WEAPON 3", "WEAPON 4", "ABILITY 1", "ABILITY 2", "JUMP", "ABILITY 3",
+            "OMNI REVERSE",
         ];
         for (j, t) in names.into_iter().enumerate() {
-            let y = 214.0 + j as f64 * 32.0;
+            let y = 209.0 + j as f64 * 30.0;
             self.txt(t, 193.0, y + 8.0, PAPER, 2.0);
             for i in 0..2 {
                 let selected = self.capture == Some((i, j));
-                let text = if selected { "PRESS KEY".into() } else { self.binding(i, j) };
+                let text = if selected { "KEY / CLICK".into() } else { self.binding(i, j) };
                 let ink = if selected { GOLD } else { [ICE, ORANGE][i] };
-                self.button(&text, [524.0 + i as f64 * 306.0, y, 250.0, 30.0], ink, 2.0, move |ui| ui.capture = Some((i, j)));
+                self.button(&text, [524.0 + i as f64 * 306.0, y, 250.0, 28.0], ink, 2.0, move |ui| ui.capture = Some((i, j)));
             }
         }
         if self.mode == Mode::Sandbox && self.setup.free {
             let keys = |from: usize, to: usize| (from..to).map(|i| self.binding(0, i + ACTIONS)).collect::<Vec<_>>().join(" ");
-            let text = format!("EXTRA WEAPONS  {}    EXTRA ABILITIES  {}", keys(0, 10), keys(10, self.extra_keys.len()));
+            let text = format!("EXTRA WEAPONS  {}    EXTRA ABILITIES  {}", keys(0, 11), keys(11, self.extra_keys.len()));
             self.label(&text, 640.0, 582.0, GOLD, 1.0);
         }
         self.button("BACK", [181.0, 606.0, 240.0, 47.0], PAPER, 2.0, |ui| ui.go(ui.last_screen));
@@ -1048,10 +1101,10 @@ impl Ui {
     fn guide_view(&mut self) {
         self.shade_title("FLIGHT GUIDE", "WIN THREE SKIRMISHES. DESTROY EVERY ENEMY SHIP TO WIN ONE.");
         let lines = [
-            ["01  BUILD", "HULL 250 CR / LEVELS 100, 200, 300, 400. ORTUS PAYS 10% MORE FOR ABILITIES.", "BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP."],
+            ["01  BUILD", "HULL 250 CR / LEVELS 100, 200, 300, 400. ORTUS TURNS 5% SLOWER.", "BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP."],
             ["02  REFIT", "SAVE UNSPENT CREDITS. UNDO DRAFT PURCHASES FOR FREE. BEGIN SKIRMISH LOCKS PURCHASES.", "REFITTING LATER RETURNS HALF. ALL SHIPS REPAIR BETWEEN SKIRMISHES."],
             ["03  FLY", "THRUST TO ACCELERATE. RELEASE TO COAST. FACE BACKWARD AND THRUST TO SLOW DOWN.", "EDGE ICONS WARN OF PLANET OR MOON. ORANGE FORECASTS IMPACT. RED MEANS 1 S."],
-            ["04  FIGHT", "RED CELLS SHOW ENERGY. GREEN CELLS SHOW HULL STRENGTH.", "TURN A FRESH SHIELD SECTOR TOWARD FIRE. FIGHT FOR 3 S AFTER A LOSS."],
+            ["04  FIGHT", "RED CELLS SHOW ENERGY. GREEN CELLS SHOW HULL STRENGTH.", "BOTH FLEETS WIPED OUT WITHIN 3 S = TIE. EACH SIDE GETS 1000 CR."],
             ["05  ESCAPE", "WITH A RESERVE, HOLD JUMP FOR 0.4 S. YOU DRIFT UNTIL 5 S TOTAL.", "PASSIVE SHIELDS STILL WORK. AN ESCAPED SHIP KEEPS ITS DAMAGE UNTIL NEXT ROUND."],
         ];
         for (j, [a, b, c]) in lines.into_iter().enumerate() {
@@ -1094,7 +1147,7 @@ impl Ui {
     }
     fn launch_view(&mut self) {
         self.deep_space();
-        self.label(&format!("SKIRMISH {}", self.record.len() + 1), 640.0, 177.0, PAPER, 5.0);
+        self.label(&format!("SKIRMISH {}", self.skirmish()), 640.0, 177.0, PAPER, 5.0);
         let pair = format!("{} {}  /  {} {}", self.full_name(0), self.team_name(0), self.full_name(1), self.team_name(1));
         self.label(&pair, 640.0, 260.0, WHITE, if pair.len() > 60 { 2.0 } else { 3.0 });
         self.label(&format!("{}", self.timer.ceil().max(0.0)), 640.0, 368.0, GOLD, 15.0);
@@ -1120,6 +1173,32 @@ pub fn item_ink(item: Item) -> Ink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_keys_get_the_new_actions() {
+        let old = |n: usize| default_keys().map(|row| row[..n].to_vec());
+        assert_eq!(complete_keys(old(10)), Some(default_keys()));
+        assert_eq!(complete_keys(old(11)), Some(default_keys()));
+        let mut taken = old(11);
+        taken[0][3] = "KeyS".into();
+        assert_eq!(complete_keys(taken).unwrap()[0][11], "KeyZ");
+        let mut twice = old(12);
+        twice[1][0] = "KeyW".into();
+        assert_eq!(complete_keys(twice), None);
+    }
+    #[test]
+    fn mouse_buttons_are_keys_in_a_fight() {
+        let mut ui = Ui::new();
+        ui.capture = Some((0, 3));
+        ui.mouse_down(2);
+        assert_eq!(ui.binding(0, 3), "RMB");
+        ui.screen = Screen::Fight;
+        ui.mouse_down(2);
+        assert_eq!(ui.read_keys(0), 1 << 3);
+        ui.mouse_up(2);
+        ui.pending.clear();
+        assert_eq!(ui.read_keys(0), 0);
+    }
 
     #[test]
     fn plays_the_same_number_of_steps_for_every_picture_of_a_steady_screen() {

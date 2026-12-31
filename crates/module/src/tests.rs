@@ -6,7 +6,7 @@ use crate::*;
 use shared::catalog::Item::{self, *};
 use shared::combat::{Game, Keys, JUMP, LEFT, THRUST};
 use shared::cpu::autopilot;
-use shared::fleet::Fleet;
+use shared::fleet::{Fleet, TIE};
 use shared::sight::{Foe, Sight};
 use spacetimedb::test_utils::{TestAuth, TestContext};
 use spacetimedb::{ConnectionId, ScheduleAt, TimeDuration};
@@ -219,23 +219,23 @@ fn plays_a_full_match_with_the_right_income_then_a_rematch() {
 }
 
 #[test]
-fn replays_mutual_destruction_with_no_income_and_no_purchases() {
+fn counts_a_tie_without_a_point_and_pays_both_players() {
     let s = Server::new();
     s.begin();
     s.submit(ANN, &[ship(0, 0, &[W1]), ship(1, 0, &[W6])].concat(), 0).unwrap();
     s.submit(BOB, &starter(), 0).unwrap();
     let before = s.base(ANN);
     s.finish(None);
-    assert!(s.room(ANN).replaying && s.room(ANN).history.is_empty());
-    assert_eq!(s.base(ANN), before);
-    refuses(s.submit(ANN, &[add(0, S1)], 0), "NO PURCHASES");
+    assert_eq!((s.room(ANN).phase, s.room(ANN).history), (Phase::Results, vec![TIE]));
+    s.all(next_skirmish);
+    assert_eq!(s.base(ANN).cash, before.cash + 1000);
     s.submit(ANN, &[], 1).unwrap();
     s.submit(BOB, &[], 0).unwrap();
     assert_eq!((s.room(ANN).phase, s.view(ANN, my_fleet).unwrap().lead), (Phase::Fight, 1));
     s.finish(Some(1));
     s.all(next_skirmish);
-    assert!(!s.room(ANN).replaying);
-    assert_eq!(s.base(ANN).cash, before.cash + 1000);
+    assert_eq!(s.room(ANN).history, [TIE, 1]);
+    assert_eq!(s.base(ANN).cash, before.cash + 2000);
 }
 
 #[test]
@@ -513,7 +513,7 @@ fn uses_keys_at_their_step_holds_late_ones_and_refuses_bad_ones() {
     s.steps(4);
     assert_eq!(s.sight(ANN).me.keys, 6);
     let step = s.fight().step;
-    refuses(s.send(ANN, step, &[1 << 11]), "NO SUCH KEY");
+    refuses(s.send(ANN, step, &[1 << shared::KEY_COUNT]), "NO SUCH KEY");
     refuses(s.send(ANN, step, &[]), "OUT OF RANGE");
     refuses(s.send(ANN, step, &[0; 61]), "OUT OF RANGE");
     refuses(s.send(ANN, step + 241, &[0]), "OUT OF RANGE");
@@ -609,7 +609,7 @@ fn stops_for_replacements_until_every_player_who_needs_one_has_chosen() {
 }
 
 #[test]
-fn replays_the_skirmish_after_mutual_destruction() {
+fn shows_a_tie_after_mutual_destruction() {
     let s = Server::new();
     s.battle(&starter(), &starter());
     s.rig(|g| (0..2).for_each(|i| g.ship_mut(i).hp = 0.0));
@@ -622,7 +622,8 @@ fn replays_the_skirmish_after_mutual_destruction() {
     assert_eq!(s.room(ANN).phase, Phase::Fight);
     s.steps(4);
     s.send(ANN, 360, &[THRUSTING]).unwrap();
-    assert!(s.room(ANN).phase == Phase::Design && s.room(ANN).replaying);
+    assert_eq!((s.room(ANN).phase, s.room(ANN).history), (Phase::Results, vec![TIE]));
+    s.all(next_skirmish);
     assert_eq!(s.base(ANN).ship(0).unwrap().kills, 1);
     s.no_fight_left();
 }

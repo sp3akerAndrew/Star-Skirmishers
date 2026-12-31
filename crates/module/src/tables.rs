@@ -32,9 +32,9 @@ pub struct Room {
     #[unique]
     pub code: String,
     pub phase: Phase,
-    /// The winning side of each scored skirmish.
+    /// The winning side of each skirmish, or `shared::fleet::TIE`, which gives no point.
     pub history: Vec<u8>,
-    /// After mutual destruction both fleets repair and only the lead ship may change.
+    /// No longer used. A column can only be removed together with all matches.
     pub replaying: bool,
     /// Set once the phase is over. The winner stays empty if both players lost their connection.
     pub winner: Option<u8>,

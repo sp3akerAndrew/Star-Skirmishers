@@ -18,7 +18,7 @@ const FIELD: [f64; 4] = [190.0, 268.0, 900.0, 236.0];
 const CLIENT: &str = if cfg!(target_arch = "wasm32") { "rust browser" } else { "rust desktop" };
 
 fn version() -> String {
-    format!("1.11 {:08x}", shared::VERSION)
+    format!("1.13 {:08x}", shared::VERSION)
 }
 
 /// What happened in the last fight, oldest first. The oldest rows make way when it gets too long.
@@ -230,6 +230,9 @@ impl Ui {
         if !self.logging() || self.screen != Screen::Fight {
             return;
         }
+        if gap > 50.0 {
+            self.log_event(&["slow picture", &format!("{gap:.0}")]);
+        }
         let now = platform::now() * 1000.0;
         let lag = &mut self.feedback.lag;
         lag.pictures.add(gap);
@@ -259,7 +262,7 @@ impl Ui {
             return;
         }
         let actions: [&str; ACTIONS] =
-            ["thrust", "left", "right", "weapon 1", "weapon 2", "weapon 3", "weapon 4", "ability 1", "ability 2", "jump", "ability 3"];
+            ["thrust", "left", "right", "weapon 1", "weapon 2", "weapon 3", "weapon 4", "ability 1", "ability 2", "jump", "ability 3", "reverse"];
         let (browser, system) = platform::browser();
         let about = json!({
             "mode": format!("{:?}", self.mode), "solo": self.solo, "seat": self.online.seat(), "actions": actions,

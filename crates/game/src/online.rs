@@ -20,7 +20,7 @@ use shared::catalog::{spec, Item, Item::*};
 use shared::combat::{Body, Cue, Game, Igniter, Keys, Line, Loss, Mine as Mined, Options, Paint, Pilot, Shot, ShotKind, Wave};
 use shared::combat::{LEFT, MOON, MOON_GRAVITY, PLANET, PLANET_GRAVITY, RIGHT, THRUST};
 use shared::edits::{fleet_edits, Edit};
-use shared::fleet::{Fleet, Ship};
+use shared::fleet::{Fleet, Ship, TIE};
 use shared::math::{at, clamp, diff, dist, frame, wrap, DT, H, TAU, W};
 use shared::sight::{Foe, OwnShip};
 use shared::MAX_LEAD;
@@ -70,6 +70,15 @@ struct Path {
     time: f64,
 }
 
+/// The HP that the player's ship just lost, which its bar still shows in white. The prediction does not know about hits, so
+/// this follows the server's HP. The times are those of the simulation.
+#[derive(Clone, Copy, Debug)]
+struct Hurt {
+    from: f64,
+    until: f64,
+    major: f64,
+}
+
 /// One fight, from the first news of it to the last.
 struct Fight {
     sim: Game,
@@ -94,6 +103,10 @@ struct Fight {
     slip: [Slip; 2],
     paths: HashMap<(u8, i64, u32), Path>,
     blown: HashSet<(u8, u64)>,
+    hurt: Option<Hurt>,
+    /// When the flashes for a held shield sector or barrier and for a lost sector end.
+    block: f64,
+    crack: f64,
     /// The keys have been the same since then.
     steady: (Keys, f64),
 }
@@ -185,7 +198,7 @@ fn loss_key(l: &Loss) -> (u8, u64) {
 /// What the player hears at once. The server's report of the same thing is skipped.
 fn instant(cue: Cue) -> bool {
     use Cue::*;
-    matches!(cue, Charged | Twins | Plasma | Rocket | Assist | Pop | Boom | Hum | Warp)
+    matches!(cue, Fire | Windup | Charged | Full | Release | Uncloak | Assist | Warp)
 }
 fn wide(all: [f32; 4]) -> [f64; 4] {
     all.map(f64::from)
@@ -205,6 +218,7 @@ fn fly_on(s: &mut Pilot, me: &OwnShip) {
     (s.ram, s.guard, s.charge) = (old.ram.into(), old.guard.into(), old.charge.into());
     (s.cloak, s.reveal, s.shield, s.barrier_on) = (old.cloak.into(), old.reveal.into(), old.shield, old.barrier_on);
     (s.spin, s.silent, s.burn) = (old.spin.into(), old.silent.into(), old.burn.into());
+    (s.immune, s.armed, s.lock_ticks, s.boost_ticks, s.boost) = (old.immune.into(), old.armed, old.lock_ticks, old.boost_ticks, old.boost.into());
     (s.rock_bump, s.bump, s.flash) = (old.rock_bump.into(), old.bump.into(), old.flash.into());
     (s.last, s.ram_ready, s.igniter) = (old.keys, false, Some(Igniter { x: 0.0, y: 0.0, team: 1, slot: 0, power: 0.0 }));
     (s.hp, s.invincible, s.down) = (1e6, true, false);
@@ -227,7 +241,7 @@ fn known_foe(foe: &Foe, fac: u8, last: Option<Pilot>) -> Pilot {
             Pilot { x: (*x).into(), y: (*y).into(), angle: (*angle).into(), cloak: 1.0, ..ship(*hull, "", &[(A1, 1)], vec![]) }
         }
         Foe::Visible(v) => {
-            let mut s = ship(v.hull, &v.name, &[(S1, v.engine)], if v.turret.is_some() { vec![W6] } else { vec![] });
+            let mut s = ship(v.hull, &v.name, &[(S1, v.engine), (A13, v.jets)], if v.turret.is_some() { vec![W6] } else { vec![] });
             let base = s.fit.cfg.base;
             s.fit.gear = shared::catalog::ALL.into_iter().filter(|i| v.used & i.bit() != 0).map(|i| spec(i, 1, base)).collect();
             if let Some(q) = s.fit.gear.iter_mut().find(|q| q.id == W15) {
@@ -237,6 +251,7 @@ fn known_foe(foe: &Foe, fac: u8, last: Option<Pilot>) -> Pilot {
             (s.steer_dir, s.steer_time) = (v.steer_dir, v.steer_time.into());
             (s.thrust, s.wake, s.jump, s.charge, s.ram) = (v.thrust, v.wake.into(), v.jump.into(), v.charge.into(), v.ram.into());
             (s.shield, s.guard, s.burn, s.flash) = (v.shield.into(), f64::from(v.guard), f64::from(v.burn), f64::from(v.flash));
+            (s.omni, s.drive, s.strafe, s.spin) = (v.omni, v.drive, v.strafe, f64::from(v.jammed));
             (s.turret, s.shown) = (v.turret.unwrap_or(0.0).into(), v.used);
             // The server sends a stage of damage, not the HP. Any value within the stage draws the same smoke.
             s.hp = s.cfg().hp * [1.0, 0.7, 0.4, 0.2, 0.05][usize::from(v.damage).min(4)];
@@ -267,11 +282,12 @@ impl Fight {
     fn new(sight: Rc<News>, mine: &Mine, foe: u8) -> Fight {
         let dummy = Fleet { ships: vec![Some(Ship { fac: Some(foe), ..Ship::default() })], ..Fleet::default() };
         let slot = usize::from(sight.sight.me.slot);
-        let sim = Game::new(&[&mine.base, &dummy], &[slot, 0], 1, Options::default());
+        let sim = Game::new(&[&mine.base, &dummy], &[slot, 0], 1, Options { predict: true, ..Options::default() });
         let blown = sight.sight.losses.iter().map(loss_key).collect();
         Fight {
             sim, played: None, unseen: Vec::new(), lead: 0.0, zero: 0.0, step: None, now: sight.step, heard: sight.step, keys: BTreeMap::new(),
             mask: 0, foe_keys: 0, batch: Vec::new(), shown: [None; 2], slip: [Slip::default(); 2], paths: HashMap::new(), blown,
+            hurt: None, block: 0.0, crack: 0.0,
             steady: (0, 0.0), sight,
         }
     }
@@ -492,7 +508,7 @@ impl Ui {
         o.code.clone_from(&room.code);
         let away = foe.is_some_and(|f| f.away_until.is_some());
         o.forfeit_at = away.then(|| o.forfeit_at.unwrap_or(self.clock + PATIENCE));
-        self.record = room.history.iter().map(|w| o.mirror(*w)).collect();
+        self.record = room.history.iter().map(|w| if *w == TIE { TIE } else { o.mirror(*w) }).collect();
         if room.phase != Phase::Lobby {
             self.faction = [me.faction.unwrap_or(0), foe.and_then(|f| f.faction).unwrap_or(self.faction[1])];
         }
@@ -512,7 +528,7 @@ impl Ui {
             }
             part = if self.online.needs(0) { "choose" } else if self.online.needs(1) { "wait" } else { "fly" };
         }
-        let key = format!("{:?},{},{},{part}", room.phase, room.history.len(), room.replaying);
+        let key = format!("{:?},{},{part}", room.phase, room.history.len());
         let countdown = self.online.fight.as_ref().map_or(0.0, |f| f.sight.countdown);
         // The countdown stands still while the menu is open, so follow the server when it has started.
         let same = key == self.online.key;
@@ -526,7 +542,7 @@ impl Ui {
             }
             return;
         }
-        let before = std::mem::replace(&mut self.online.key, key);
+        self.online.key = key;
         self.online.error.clear();
         if let Some(f) = &mut self.online.fight {
             f.batch.clear();
@@ -556,14 +572,9 @@ impl Ui {
         }
         match room.phase {
             Phase::Design if me.ready => self.go(Screen::Waiting),
-            // Both fleets are gone: show that before the replay.
-            Phase::Design if room.replaying && before.starts_with("Fight") => {
-                self.winner = None;
-                self.go(Screen::Results);
-            }
-            Phase::Design => self.online_design(room.replaying),
+            Phase::Design => self.online_design(),
             Phase::Results => {
-                self.winner = self.record.last().copied();
+                self.winner = self.record.last().copied().filter(|w| *w != TIE);
                 self.go(if me.ready { Screen::Waiting } else { Screen::Results });
             }
             Phase::Over => {
@@ -585,13 +596,7 @@ impl Ui {
         }
     }
 
-    fn replaying_room(&self) -> bool {
-        self.online.link.as_ref().and_then(Link::room).is_some_and(|r| r.replaying)
-    }
-    fn online_design(&mut self, replay: bool) {
-        if replay {
-            return self.deploy_screen(0, false);
-        }
+    fn online_design(&mut self) {
         let base = self.online.link.as_ref().and_then(Link::fleet).map(|f| f.base);
         self.start_bay(0);
         if let Some(base) = base {
@@ -601,7 +606,7 @@ impl Ui {
     /// Leaves the wait screen to change a design that was already sent.
     fn rethink(&mut self) {
         let slot = self.bay.ship;
-        self.online_design(self.replaying_room());
+        self.online_design();
         if self.fleets[0].ship(slot).is_some() {
             self.select_ship(slot);
         }
@@ -613,7 +618,6 @@ impl Ui {
             return self.ask(Request::Replace(slot), then);
         }
         let edits: Result<Vec<Edit>, String> = match self.online.link.as_ref().and_then(Link::fleet) {
-            _ if self.replaying_room() => Ok(Vec::new()),
             Some(mine) => fleet_edits(&mine.base, &self.fleets[0]),
             None => return,
         };
@@ -626,7 +630,7 @@ impl Ui {
         self.ask(Request::PickFaction(self.selections[0].unwrap_or(0)), Ask::Wait(Screen::Choose));
     }
     pub fn online_next(&mut self) {
-        if self.winner.is_none() { self.online_design(true) } else { self.ask(Request::NextSkirmish, Ask::Wait(Screen::Results)) }
+        self.ask(Request::NextSkirmish, Ask::Wait(Screen::Results));
     }
 
     // A fight
@@ -678,6 +682,17 @@ impl Ui {
             }));
         }
         let Some(own) = team.get(usize::from(me.slot)).copied().flatten() else { return };
+        let before = &fight.sight.sight.me;
+        let (was, hp, time) = (f64::from(before.hp), f64::from(me.hp), fight.sim.time);
+        if fresh || before.slot != me.slot {
+            fight.hurt = None;
+        } else if was > hp {
+            let last = fight.hurt;
+            fight.hurt = Some(Hurt {
+                from: last.filter(|h| time < h.until).map_or(was, |h| h.from.max(was)), until: time + 0.7,
+                major: if was - hp > 0.2 * pilots[own].cfg().hp { time + 0.27 } else { last.map_or(0.0, |h| h.major) },
+            });
+        }
         let foe = known_foe(&sight.foe, rival, last.as_ref().map(|g| g.ship(1).clone()));
         pilots.push(foe);
         let foe = pilots.len() - 1;
@@ -733,15 +748,17 @@ impl Ui {
             let (x, y) = (p.x.into(), p.y.into());
             let own = p.side == seat;
             let l = gear.iter().find(|q| own && p.id == ShotKind::Item(q.id)).map_or(1, |q| q.l);
-            let mine = (p.id == ShotKind::Item(W9)).then_some(Mined { detect: 0.0, anchor: (x, y), parked: false, chase: false });
+            let mine = (p.id == ShotKind::Item(W9)).then_some(Mined { detect: 0.0, anchor: (x, y), parked: false, chase: p.chase });
+            // Only the server knows how many more hits a shot survives. Shots never stop each other here.
             Shot {
+                hp: if p.tough { 1e6 } else { 1.0 },
                 slot: Some(if own { own_slot } else { 0 }), l, r: p.r.into(), age: p.age.into(), life: p.life.into(), remaining: p.left.into(),
-                guide: p.guide.into(), full: p.full, faded: p.faded, mine, ..Shot::new(p.id, mirror(p.side), x, y, p.vx.into(), p.vy.into())
+                guide: p.guide.into(), charge: p.charge.map(f64::from), faded: p.faded, mine, ..Shot::new(p.id, mirror(p.side), x, y, p.vx.into(), p.vy.into())
             }
         });
         let waves = sight.waves.iter().map(|w| Wave {
             owner: mirror(w.side), slot: None, x: w.x.into(), y: w.y.into(), r: w.r.into(), max: w.max.into(), v: w.speed.into(), dmg: 0.0,
-            visual: w.visual, struck: Vec::new(),
+            visual: w.visual, struck: Vec::new(), met: Vec::new(), item: w.item, waiting: false,
         });
         sim.follow(sight.time, sight.moon_spin.into(), bodies.collect(), shots.collect(), waves.collect());
 
@@ -772,13 +789,27 @@ impl Ui {
                 // A cloaked ship can be heard but not placed. Its sparks land out of view.
                 let (mut x, mut y) = e.place.map_or((wrap(self.camera.x + W / 2.0, W), self.camera.y), |(x, y)| (x.into(), y.into()));
                 // Ships are drawn ahead of the news, so their hits move along with them.
-                let real = if who == 0 { Some((news.sight.me.x, news.sight.me.y)) } else { seen(&news).filter(|_| visible.is_some()) };
-                if let (Some(_), Some((rx, ry)), Cue::Hit | Cue::Shield | Cue::Crack) = (e.place, real, e.cue) {
-                    let p = f.sim.ship(who.into());
+                let places = [Some((news.sight.me.x, news.sight.me.y)), seen(&news).filter(|_| visible.is_some())];
+                let on = match e.cue {
+                    // An explosion belongs to the ship it touched.
+                    Cue::Blast => places.iter().position(|p| p.is_some_and(|(sx, sy)| frame(at(sx.into(), sy.into()), at(x, y)).d < 60.0)),
+                    Cue::Hit | Cue::Shield | Cue::Barrier | Cue::Crack => Some(usize::from(who)),
+                    _ => None,
+                };
+                if let (Some(_), Some((i, (rx, ry)))) = (e.place, on.and_then(|i| Some((i, (*places.get(i)?)?)))) {
+                    let p = f.sim.ship(i);
                     x += diff(p.x - f64::from(rx), W);
                     y += diff(p.y - f64::from(ry), H);
                 }
-                effects.push(Effect { cue: e.cue, x, y, jump: if e.jumping { 4.6 } else { 0.0 }, wreck: None });
+                if who == 0 && !e.own {
+                    match e.cue {
+                        Cue::Shield | Cue::Barrier => f.block = f.sim.time + 0.19,
+                        Cue::Crack => f.crack = f.sim.time + 0.32,
+                        _ => {}
+                    }
+                }
+                let charge = e.charge.map(f64::from);
+                effects.push(Effect { cue: e.cue, x, y, jump: if e.jumping { 4.6 } else { 0.0 }, item: e.item, charge, wreck: None });
             }
         }
         self.online.fight = Some(f);
@@ -797,7 +828,10 @@ impl Ui {
         let hp = f64::from(sight.me.hp);
         // Your ship leaves when the server says so, not when the prediction does.
         let jump = if s.exited && !sight.me.exited && hp > 0.0 { 0.01 } else { s.jump };
+        let lasting = |until: f64| (until - f.sim.time).max(0.0);
+        let hurt = f.hurt.unwrap_or(Hurt { from: hp, until: 0.0, major: 0.0 });
         *me = Pilot {
+            trail_hp: hurt.from, trail_until: hurt.until, major_flash: lasting(hurt.major), block_flash: lasting(f.block), break_flash: lasting(f.crack),
             armor: wide(sight.me.armor), lit: wide(sight.me.lit), flash: sight.me.flash.into(), reveal: sight.me.reveal.into(), invincible: false,
             exited: sight.me.exited, jump, hp, ..s
         };
@@ -842,7 +876,7 @@ impl Ui {
                 }
                 p.cloak = 0.0;
             }
-            let blast = Effect { cue: Cue::Kill, x: p.x, y: p.y, jump: 0.0, wreck: Some(Wreck::of(p)) };
+            let blast = Effect { cue: Cue::Kill, x: p.x, y: p.y, jump: 0.0, item: None, charge: None, wreck: Some(Wreck::of(p)) };
             effects.extend([Effect { cue: Cue::Aftermath, wreck: None, ..blast.clone() }, blast]);
         }
         self.online.fight = Some(f);
@@ -891,9 +925,6 @@ impl Ui {
             return;
         }
         self.predict();
-        if sec > 0.05 {
-            self.log_event(&["slow picture", &format!("{:.0}", sec * 1000.0)]);
-        }
         let Some(mut f) = self.online.fight.take() else { return };
         let row = f.sight.clone();
         let mut effects = Vec::new();
@@ -958,7 +989,8 @@ impl Ui {
     }
     /// Looks for the complaints that players had: keys that stick, turns that stall and lasers that stay on.
     fn inspect_controls(&mut self, f: &mut Fight, now: f64) {
-        let stuck: Vec<&str> = self.keys.iter().filter(|k| !k.contains("touch") && !self.pressed.contains(*k)).map(String::as_str).collect();
+        let bound = |k: &&String| self.bindings.iter().flatten().any(|b| b == *k);
+        let stuck: Vec<&str> = self.keys.iter().filter(bound).filter(|k| !self.pressed.contains(*k)).map(String::as_str).collect();
         let stuck = stuck.join(" ");
         self.ensure(stuck.is_empty(), "no key stays held after it is released", || stuck.clone());
         if f.mask != f.steady.0 {
@@ -968,7 +1000,7 @@ impl Ui {
         if now - f.steady.1 < 0.25 || s.exited || s.jump != 0.0 || step >= f.sight.step + MAX_LEAD {
             return;
         }
-        let turn = if s.spin != 0.0 { 1 } else { (f.mask >> 2 & 1) as i8 - (f.mask >> 1 & 1) as i8 };
+        let turn = if s.spin != 0.0 { 1 } else if s.omni { 0 } else { (f.mask >> 2 & 1) as i8 - (f.mask >> 1 & 1) as i8 };
         let steer = s.steer_dir;
         self.ensure(steer == turn, "the ship turns with the keys", || format!("{step} {steer} {turn}"));
         let beam = f.sim.lines.iter().any(|l| l.owner == 0 && l.paint == Paint::Cyan);
@@ -1082,8 +1114,7 @@ impl Ui {
             self.button("CHANGE FACTION", area, PAPER, 3.0, |ui| ui.go(Screen::Choose));
         }
         if phase == Some(Phase::Design) {
-            let text = if self.replaying_room() { "CHANGE LEAD SHIP" } else { "GO BACK TO SHIP DESIGN" };
-            self.button(text, area, PAPER, 3.0, |ui| ui.ask(Request::Unready, Ask::Rethink));
+            self.button("GO BACK TO SHIP DESIGN", area, PAPER, 3.0, |ui| ui.ask(Request::Unready, Ask::Rethink));
         }
         self.button("LEAVE MATCH", [490.0, 560.0, 300.0, 54.0], PAPER, 2.0, |ui| {
             ui.paused_at = Screen::Waiting;

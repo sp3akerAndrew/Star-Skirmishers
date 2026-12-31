@@ -5,8 +5,8 @@ use crate::draw::*;
 use crate::platform;
 use crate::training::tactic;
 use serde::{Deserialize, Serialize};
-use shared::catalog::{hull, list, spec, Item, Item::*, Kind, ALL, FACTIONS, HULL_ORDER, MAX_LEVEL, TABS};
-use shared::combat::Pilot;
+use shared::catalog::{hull, list, spec, Item, Item::*, Kind, Spec, ALL, FACTIONS, HULL_ORDER, MAX_LEVEL, TABS};
+use shared::combat::{ram_damage, Pilot};
 use shared::edits::NAME_LENGTH;
 use shared::fleet::{extra_mass, Fleet, Ship, Stats, HULL_PRICE};
 use shared::math::PI;
@@ -25,6 +25,8 @@ pub enum Modal {
     Demo,
     Plans,
     Review,
+    /// What every level of the item brings and costs.
+    Levels,
 }
 
 /// A saved design, in the form that the JavaScript version stores too.
@@ -173,31 +175,48 @@ fn preview(fleet: &Fleet, slot: usize, plan: &Plan) -> Preview {
     Preview { fleet: Some(f), error, notes }
 }
 
-/// The numbers of an item, for the comparison of two levels.
-fn properties(id: Item, st: &Stats, l: u8) -> Vec<(&'static str, String)> {
-    let one = |name, v| vec![(name, number(v, 2))];
+/// The numbers of an item, for the comparison of two levels. `reverse` is the name of the key for it.
+fn properties(id: Item, st: &Stats, l: u8, reverse: &str) -> Vec<(&'static str, String)> {
     let q = spec(id, l.max(1), st.base);
     let mut rows = match id {
-        S1 => return one("SPEED", st.v),
-        S2 => return one("ACCELERATION", st.a),
-        S3 => return one("TURN", st.r),
-        S4 => return vec![("HULL HP", number(st.hp, 2)), ("MASS", number(st.m, 2)), ("ACCELERATION", number(st.a, 2))],
-        S5 => return one("BATTERY", st.bat),
-        S6 => return one("ENERGY / S", st.regen),
-        S7 => return vec![("SECTORS", st.sectors.to_string()), ("HITS / SECTOR", number(st.shield, 2))],
-        _ => Vec::new(),
+        S1 => vec![("SPEED", number(st.v, 2))],
+        S2 => vec![("ACCELERATION", number(st.a, 2))],
+        S3 => vec![("TURN", number(st.r, 2))],
+        S4 => vec![("HULL HP", number(st.hp, 2)), ("MASS", number(st.m, 2)), ("ACCELERATION", number(st.a, 2))],
+        S5 => vec![("BATTERY", number(st.bat, 2))],
+        S6 => vec![("ENERGY / S", number(st.regen, 2))],
+        S7 => vec![("SECTORS", st.sectors.to_string()), ("HITS / SECTOR", number(st.shield, 2))],
+        A12 => vec![("TAPS", "3".into()), ("DAMAGE", number(q.d, 2)), ("RADIUS", number(q.r, 2))],
+        A13 => vec![("ENERGY / S", number(q.drain, 2)), ("THRUST", format!("{}%", number(q.force * 100.0, 0))), ("REVERSE", reverse.into())],
+        A14 => vec![("DRAIN", "ALL".into()), ("RESTART", format!("{} S", q.lock)), ("REGEN", format!("+{}%", q.bonus)), ("DURATION", format!("{} S", q.duration))],
+        _ => use_properties(id, st, &q),
     };
+    if extra_mass(id, 1) > 0 {
+        rows.push(("MASS ADDED", format!("+{}%", extra_mass(id, l))));
+    }
+    if l == 0 {
+        rows.iter_mut().for_each(|r| r.1 = "-".into());
+    }
+    rows
+}
+/// The numbers of a weapon or ability that has no list of its own.
+fn use_properties(id: Item, st: &Stats, q: &Spec) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::new();
     let damage = if id.is_weapon() { st.damage } else { 1.0 };
     if q.d > 0.0 {
         let name = match id {
+            A7 => "DAMAGE / WAVE",
             W4 => "DIRECT HIT",
             _ if q.drain > 0.0 => "DAMAGE / S",
             W10 => "MAX DAMAGE",
-            W15 => "BASE DAMAGE",
+            W15 => "DMG AT 200",
             W14 | W7 | W6 => "DAMAGE EACH",
             _ => "DAMAGE",
         };
-        rows.push((name, number(q.d * damage, 3)));
+        rows.push((name, number(if id == W15 { ram_damage(q, 200.0, 200.0) } else { q.d } * damage, 3)));
+    }
+    if id == W15 {
+        rows.push(("DMG AT REST", number(ram_damage(q, 0.0, 0.0) * damage, 2)));
     }
     if q.r > 0.0 {
         rows.push((if id == W9 { "SENSOR" } else { "RANGE" }, number(q.r, 2)));
@@ -209,23 +228,34 @@ fn properties(id: Item, st: &Stats, l: u8) -> Vec<(&'static str, String)> {
     rows.push(("ENERGY", energy));
     if id == W1 {
         rows.push(("TRACKING", ["NONE", "NONE", "NONE", "LIGHT", "HIGH"][q.l.min(4) as usize].into()));
-    } else if q.n > 1 {
-        rows.push(if id == W4 { ("SHARDS X DMG", format!("{} X {}", q.n, number(7.0 * st.damage, 2))) } else { ("COUNT", q.n.to_string()) });
+    } else if id == W4 {
+        rows.push(("SHARDS X DMG", format!("{} X {}", q.n, number(7.0 * st.damage, 2))));
+    } else if q.n > 1 || id == A7 {
+        let name = match id {
+            A7 => "WAVES",
+            W9 => "MINE CAP",
+            W7 => "PELLETS",
+            _ => "COUNT",
+        };
+        rows.push((name, q.n.to_string()));
     } else if q.duration > 0.0 {
-        let text = if q.duration.is_infinite() { "POWERED".into() } else { format!("{} S", q.duration) };
+        let text = if q.duration.is_infinite() { "NO TIMER".into() } else { format!("{} S", q.duration) };
         rows.push((if id == W10 { "CHARGE" } else { "DURATION" }, text));
     } else if q.force > 0.0 {
         rows.push((if id == W6 { "TURN RAD/S" } else { "PULL" }, number(q.force, 2)));
     } else if q.v > 0.0 {
         rows.push(("VELOCITY", number(q.v, 2)));
-    } else if q.c > 0.0 {
-        rows.push(("RELOAD", format!("{} S", q.c)));
     }
-    if l == 0 {
-        rows.iter_mut().for_each(|r| r.1 = "-".into());
+    if id == A1 {
+        rows.push(("FLICKER", if q.l < 4 { "YES" } else { "NO" }.into()));
+        rows.push(("CLOAK SPEED", "-20%".into()));
+    } else if q.c > 0.0 {
+        rows.push((if id.is_weapon() { "RELOAD" } else { "COOLDOWN" }, format!("{} S", q.c)));
     }
     rows
 }
+
+const TIERS: [&str; MAX_LEVEL as usize] = ["I", "II", "III", "IV"];
 
 impl Ui {
     fn bay_fleet(&mut self) -> &mut Fleet {
@@ -342,7 +372,17 @@ impl Ui {
         }
         true
     }
+    /// Whether the ship can take no more, however many credits there are.
+    fn is_full(&self, f: &Fleet, b: &Ship) -> bool {
+        self.mode != Mode::Sandbox && f.cap - b.investment() < 100
+    }
     pub fn bay_key(&mut self, code: &str) {
+        if code == "KeyL" && matches!(self.bay.modal, None | Some(Modal::Levels)) {
+            let slot = self.bay.ship;
+            let open = self.bay.modal.is_none() && self.bay_fleet().ship(slot).is_some();
+            self.bay.modal = open.then_some(Modal::Levels);
+            return;
+        }
         if self.bay.modal.is_some() {
             return;
         }
@@ -385,17 +425,55 @@ impl Ui {
         }
         self.c.restore();
     }
+    /// The autocannon, or the howitzer with its single wide barrel.
+    fn gun(&mut self, big: bool) {
+        let (metal, light) = if big { (rgb(0xbe8557), rgb(0xffdfa1)) } else { (rgb(0x8198b6), rgb(0xcde7eb)) };
+        let body = [
+            (-27, 7, 35, 4, rgb(0x445069)), (-25, 6, 30, 2, metal), (-23, 8, 5, 3, DIM), (1, 8, 5, 3, DIM), (-26, -7, 27, 13, rgb(0x465572)),
+            (-24, -7, 21, 3, light), (-28, -4, 6, 8, metal), (-27, -3, 3, 4, GOLD), (-17, -10, 12, 4, metal), (-16, -10, 9, 1, WHITE),
+            (-13, -5, 15, 10, metal), (-12, -3, 10, 6, DARK), (-11, -2, 1, 4, GOLD), (-8, -2, 1, 4, GOLD), (-5, -2, 1, 4, GOLD),
+        ];
+        let mut parts = body.to_vec();
+        if big {
+            parts.extend([(0, -5, 29, 10, rgb(0x525774)), (0, -4, 29, 6, metal), (2, -4, 25, 2, light)]);
+            for u in [2, 7, 21, 26] {
+                parts.extend([(u, -6, 4, 12, metal), (u, -5, 4, 2, WHITE)]);
+            }
+            parts.extend([(29, -5, 3, 10, rgb(0xd39858)), (30, -3, 2, 6, DARK)]);
+        } else {
+            for j in [-5, 1] {
+                parts.extend([(0, j, 29, 4, rgb(0x456084)), (1, j, 28, 2, light)]);
+                parts.extend((4..17).step_by(3).map(|i| (i, j + 1, 2, 2, DARK)));
+                parts.extend([(24, j - 1, 5, 6, metal), (25, j, 4, 1, WHITE), (28, j + 1, 2, 2, GOLD)]);
+            }
+            parts.extend([-22, -19, -16].map(|i| (i, -3, 2, 7, ICE)));
+        }
+        for (x, y, w, h, ink) in parts {
+            self.rect(x.into(), y.into(), w.into(), h.into(), ink);
+        }
+    }
     fn symbol(&mut self, id: Item, c: Ink) {
         match id {
-            W6 => {
-                let parts = [
-                    (-21, 6, 33, 4, 0x697994), (-17, -6, 19, 13, 0x536a89), (-13, -9, 13, 3, 0xa6e4ff), (-11, -5, 17, 9, 0xb0c6da),
-                    (-10, -3, 8, 5, 0x415677), (4, -4, 22, 7, 0x637495), (5, -3, 21, 2, 0xfff6dd), (23, -5, 7, 9, 0xa0afc2),
-                    (8, -1, 2, 4, 0x060b14), (12, -1, 2, 4, 0x060b14), (16, -1, 2, 4, 0x060b14), (20, -1, 2, 4, 0x060b14), (-18, -3, 4, 5, 0xffc54c),
-                ];
-                for (x, y, w, h, ink) in parts {
-                    self.rect(x.into(), y.into(), w.into(), h.into(), rgb(ink));
+            W6 | W17 => self.gun(id == W17),
+            A12 => {
+                self.c.circle(0.0, 0.0, 10.0, RED);
+                self.c.circle(0.0, 0.0, 7.0, GOLD);
+                [(-16.0, RED), (-2.0, RED), (12.0, JADE)].into_iter().for_each(|(x, ink)| self.rect(x, -2.0, 5.0, 5.0, ink));
+                self.star(0.0, 0.0, 5.0, WHITE);
+            }
+            A13 => {
+                for _ in 0..4 {
+                    self.c.rotate(PI / 2.0);
+                    self.rect(-1.0, -10.0, 2.0, 8.0, ICE);
+                    (0..4).map(f64::from).for_each(|a| self.rect(-a, a - 12.0, 2.0 * a + 1.0, 1.0, WHITE));
                 }
+                self.rect(-2.0, -2.0, 5.0, 5.0, c);
+            }
+            A14 => {
+                self.panel(-16.0, -8.0, 32.0, 16.0, c, rgb(0x275165));
+                self.rect(16.0, -3.0, 3.0, 6.0, WHITE);
+                (0..4).map(f64::from).for_each(|i| self.rect(i * 7.0 - 13.0, -5.0, 5.0, 10.0, JADE));
+                (0..12).map(f64::from).for_each(|i| self.rect(3.0 - i + if i > 5.0 { 5.0 } else { 0.0 }, i * 2.0 - 11.0, 4.0, 3.0, GOLD));
             }
             A1 => (0..6).map(f64::from).for_each(|j| self.rect(-j * 2.0, j * 4.0 - 10.0, 4.0 * j + 2.0, 2.0, c)),
             A3 => {
@@ -452,64 +530,94 @@ impl Ui {
 
     fn inspect(&mut self, f: &Fleet, b: &Ship, id: Item, accent: Ink) {
         let (info, level) = (id.info(), b.levels[id]);
-        let limit = level >= MAX_LEVEL;
-        let system = id.kind() == Kind::System;
+        let (limit, kind, sandbox) = (level >= MAX_LEVEL, id.kind(), self.mode == Mode::Sandbox);
         let mut better = b.clone();
         better.levels[id] = (level + 1).min(MAX_LEVEL);
         let (now, next) = (b.stats(), better.stats());
-        self.txt(info.name, 839.0, 90.0, WHITE, 3.0);
-        let state = if level > 0 { format!("LV {level} / {MAX_LEVEL}") } else if system { "STOCK".into() } else { "NOT INSTALLED".into() };
-        self.txt(&state, 840.0, 132.0, accent, 2.0);
-        if system {
-            self.badge(id, 1130.0, 146.0, 2.5);
+        self.txt(info.name, 391.0, 90.0, WHITE, if info.name.len() > 17 { 2.0 } else { 3.0 });
+        let state = if level > 0 { format!("LEVEL {}", TIERS[level as usize - 1]) } else { "NOT INSTALLED".into() };
+        self.txt(&state, 391.0, 126.0, accent, 2.0);
+        if kind == Kind::System {
+            self.badge(id, 799.0, 115.0, 2.5);
         } else {
-            self.show_demo(id, [1014.0, 116.0, 238.0, 61.0]);
-            if self.hot(1014.0, 116.0, 238.0, 61.0, |ui| ui.bay.modal = Some(Modal::Demo)) {
-                self.rect(1014.0, 116.0, 238.0, 61.0, rgba(0xffffff28));
+            self.show_demo(id, [718.0, 80.0, 157.0, 67.0]);
+            if self.hot(718.0, 80.0, 157.0, 67.0, |ui| ui.bay.modal = Some(Modal::Demo)) {
+                self.rect(718.0, 80.0, 157.0, 67.0, rgba(0xffffff28));
             }
-            self.txt("L1 / ENLARGE", 842.0, 161.0, DIM, 2.0);
+            self.txt("ENLARGE", 824.0, 136.0, ICE, 1.0);
         }
-        self.txt(info.desc, 840.0, 184.0, PAPER, if info.desc.len() > 34 { 1.0 } else { 2.0 });
-        self.rect(838.0, 210.0, 418.0, 27.0, rgba(0xffffff20));
-        self.txt("STAT", 845.0, 217.0, WHITE, 2.0);
-        self.txt_right("NOW", 1102.0, 217.0, WHITE, 2.0);
-        self.txt_right(if limit { "MAX" } else { "NEXT" }, 1244.0, 217.0, WHITE, 2.0);
-        let left = properties(id, &now, level);
-        for (i, (name, value)) in properties(id, &next, better.levels[id]).into_iter().enumerate() {
-            let y = 246.0 + i as f64 * 25.0;
+        self.txt(info.desc, 391.0, 161.0, PAPER, 2.0);
+
+        self.rect(386.0, 193.0, 493.0, 99.0, rgb(0x112438));
+        self.rect(386.0, 193.0, 4.0, 99.0, accent);
+        let step = if limit { "MAX LEVEL" } else if level > 0 { "UPGRADE TO" } else { "INSTALL" };
+        let shown = (level as usize).min(TIERS.len() - 1);
+        let base = if kind == Kind::Weapon && b.fac == Some(0) { " / BASE" } else { "" };
+        self.txt(&format!("{step} {}{base}", TIERS[shown]), 404.0, 208.0, accent, 2.0);
+        self.button("ALL LEVELS", [707.0, 200.0, 160.0, 31.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Levels));
+        let lines = wrap_words(info.levels[shown], 37);
+        for (i, line) in lines.iter().enumerate() {
+            let y = if lines.len() == 1 { 252.0 } else { 240.0 + 23.0 * i as f64 };
+            self.txt(line, 404.0, y, WHITE, 2.0);
+        }
+
+        self.txt(if kind == Kind::Weapon && now.damage != 1.0 { "STATS / -5% DMG" } else { "EQUIPMENT" }, 391.0, 312.0, DIM, 2.0);
+        self.txt_right("NOW", 689.0, 312.0, DIM, 2.0);
+        self.txt_right(if limit { "MAX" } else { "NEXT" }, 871.0, 312.0, accent, 2.0);
+        self.rect(390.0, 336.0, 482.0, 1.0, EDGE);
+        let reverse = self.binding(self.bay.dock, 11);
+        let left = properties(id, &now, level, &reverse);
+        for (i, (name, value)) in properties(id, &next, better.levels[id], &reverse).into_iter().enumerate() {
+            let y = 348.0 + i as f64 * 26.0;
             let old = left.iter().find(|r| r.0 == name).map_or("-", |r| &r.1);
-            self.txt(name, 845.0, y, DIM, 2.0);
-            self.txt_right(old, 1102.0, y, WHITE, 2.0);
-            self.txt_right(&value, 1244.0, y, if old == value { WHITE } else { JADE }, 2.0);
-            self.rect(840.0, y + 19.0, 414.0, 1.0, rgba(0x73829370));
+            self.txt(name, 391.0, y, PAPER, 2.0);
+            self.txt_right(old, 689.0, y, WHITE, 2.0);
+            self.txt_right(&value, 871.0, y, if old == value { DIM } else { JADE }, 2.0);
         }
-        let mass = format!("MASS +{}% > +{}%", extra_mass(id, level), extra_mass(id, better.levels[id]));
-        self.txt(&mass, 840.0, 351.0, accent, 2.0);
-        if !system {
-            let (q, p) = (spec(id, level.max(1), now.base), spec(id, better.levels[id], now.base));
-            let cycle = if q.c <= 0.0 {
-                "CONTINUOUS".into()
-            } else if level > 0 && q.c != p.c {
-                format!("RELOAD {}>{}S", q.c, p.c)
-            } else {
-                format!("RELOAD {}S", p.c)
-            };
-            let text = if id == A1 { "CLOAK -20% SPEED/ACCEL" } else { &cycle };
-            self.txt_right(text, 1250.0, 353.0, DIM, if text.len() > 15 { 1.0 } else { 2.0 });
+
+        let (why, cost) = (f.reason(self.bay.ship, id, true), if limit { 0 } else { b.price(id, level + 1) });
+        let can_remove = level > 0 && f.reason(self.bay.ship, id, false).is_none();
+        let verb = if level > 0 { "UPGRADE" } else { "INSTALL" };
+        let text = if limit { "MAX LEVEL".into() } else if sandbox { verb.into() } else { format!("{verb}  {cost} CR") };
+        let (w, size) = if can_remove { (292.0, 2.0) } else { (492.0, 3.0) };
+        self.button_if(why.is_none(), &text, [387.0, 518.0, w, 48.0], accent, size, move |ui| ui.edit_item(id, true));
+        if can_remove {
+            let credit = b.price(id, level) / if level == b.paid[id] { 2 } else { 1 };
+            let text = if sandbox { "REMOVE".into() } else { format!("SELL +{credit} CR") };
+            self.button(&text, [694.0, 518.0, 185.0, 48.0], PAPER, 2.0, move |ui| ui.edit_item(id, false));
         }
-        for (j, t) in info.levels.iter().enumerate() {
-            let (y, active, done) = (380.0 + j as f64 * 30.0, j == level as usize, j < level as usize);
-            if active {
-                self.panel(838.0, y, 418.0, 28.0, accent, rgb(if self.faction[self.bay.dock] > 0 { 0x432511 } else { 0x14334b }));
+        let ink = if why.is_some() && !limit { ORANGE } else { DIM };
+        let text = match why {
+            _ if limit => "ALL UPGRADES INSTALLED".into(),
+            Some(why) => why,
+            None if sandbox => "UNLIMITED CREDITS".into(),
+            None => format!("{} CR LEFT AFTER PURCHASE", f.cash - cost),
+        };
+        self.label(&text, 633.0, 581.0, ink, 2.0);
+    }
+    fn levels_view(&mut self, b: &Ship, id: Item, accent: Ink) {
+        let (info, now) = (id.info(), b.levels[id]);
+        self.panel(173.0, 89.0, 934.0, 542.0, accent, rgb(0x080f19));
+        self.txt(info.name, 213.0, 127.0, WHITE, 4.0);
+        let base = id.is_weapon() && b.fac == Some(0);
+        self.txt(if base { "BASE VALUES / ASTRIFER DEALS 5% LESS DAMAGE" } else { "UPGRADES" }, 214.0, 186.0, DIM, 2.0);
+        self.txt_right("PRICE", 1060.0, 186.0, DIM, 2.0);
+        for (i, line) in info.levels.iter().enumerate() {
+            let (y, level) = (225.0 + i as f64 * 76.0, i as u8 + 1);
+            let (fee, next, owned) = (b.price(id, level), level == now + 1, level <= now);
+            if next {
+                self.rect(196.0, y, 888.0, 65.0, rgb(0x18344a));
+                self.rect(196.0, y, 5.0, 65.0, accent);
             }
-            self.txt(&(j + 1).to_string(), 846.0, y + 7.0, if done { JADE } else if active { accent } else { DIM }, 2.0);
-            self.txt(t, 878.0, y + 7.0, if done { JADE } else if active { WHITE } else { DIM }, if t.len() > 31 { 1.0 } else { 2.0 });
+            self.txt(TIERS[i], 217.0, y + 20.0, if owned { JADE } else if next { WHITE } else { DIM }, 3.0);
+            self.txt(line, 290.0, y + 23.0, if next { WHITE } else { PAPER }, 2.0);
+            let price = if self.mode == Mode::Sandbox || fee == 0 { "FREE".into() } else { format!("{fee} CR") };
+            self.txt_right(&price, 1060.0, y + 23.0, if next { GOLD } else { DIM }, 2.0);
+            if owned || next {
+                self.txt(if next { "NEXT" } else { "OWNED" }, 218.0, y + 48.0, if next { accent } else { JADE }, 1.0);
+            }
         }
-        let why = f.reason(self.bay.ship, id, true);
-        let what = why.as_deref().unwrap_or(if level > 0 { "UPGRADE" } else { "INSTALL" });
-        let text = format!("{what}   {} CR", b.price(id, level + 1));
-        let size = if why.is_some() { 2.0 } else { 3.0 };
-        self.button_if(why.is_none(), &text, [840.0, 541.0, 414.0, 50.0], PAPER, size, move |ui| ui.edit_item(id, true));
+        self.button("BACK", [485.0, 554.0, 310.0, 49.0], accent, 3.0, |ui| ui.bay.modal = None);
     }
 
     pub fn bay_view(&mut self) {
@@ -530,68 +638,67 @@ impl Ui {
         let cash = if sandbox { "UNLIMITED".into() } else { format!("{} CR", f.cash) };
         self.txt_right(&cash, 1245.0, 23.0, WHITE, 3.0);
         self.panel(4.0, 70.0, 1272.0, 537.0, line, fill);
-        self.rect(517.0, 71.0, 2.0, 534.0, line);
-        self.rect(821.0, 71.0, 2.0, 534.0, line);
-        self.item_list(&f, b.as_ref(), accent, line);
+        self.rect(370.0, 71.0, 2.0, 534.0, line);
+        self.rect(894.0, 71.0, 2.0, 534.0, line);
+        self.item_list(b.as_ref(), accent, line);
         if let Some(b) = &b {
             self.ship_sheet(&f, b, accent);
             self.inspect(&f, b, self.bay.pick, accent);
         } else {
-            self.button("ADD HULL", [555.0, 300.0, 230.0, 55.0], accent, 2.0, |ui| ui.bay.modal = Some(Modal::Hull));
+            self.button("ADD HULL", [969.0, 300.0, 230.0, 55.0], accent, 2.0, |ui| ui.bay.modal = Some(Modal::Hull));
             let info = self.bay.pick.info();
-            self.txt(info.name, 840.0, 99.0, accent, 3.0);
-            self.txt(info.desc, 840.0, 162.0, WHITE, 2.0);
-            self.txt("SELECT A SHIP OR BUY A HULL.", 840.0, 229.0, PAPER, 2.0);
+            self.txt(info.name, 391.0, 99.0, accent, 3.0);
+            self.txt(info.desc, 391.0, 162.0, WHITE, 2.0);
+            self.txt("SELECT A SHIP OR BUY A HULL.", 391.0, 229.0, PAPER, 2.0);
         }
         self.dock_row(&f, b.as_ref(), accent, line, fill);
         if let Some(modal) = self.bay.modal {
             self.targets.clear();
             self.rect(0.0, 0.0, 1280.0, 720.0, rgba(0x010208de));
-            match modal {
-                Modal::Hull => self.hull_picker(&f, accent),
-                Modal::Sell | Modal::Ready => self.confirm(&f, b.as_ref(), modal == Modal::Ready, accent, line, fill),
+            match (modal, &b) {
+                (Modal::Levels, Some(b)) => self.levels_view(b, self.bay.pick, accent),
+                (Modal::Levels, None) => self.bay.modal = None,
+                (Modal::Hull, _) => self.hull_picker(&f, accent),
+                (Modal::Sell | Modal::Ready, _) => self.confirm(&f, b.as_ref(), modal == Modal::Ready, accent, line, fill),
                 _ => self.bay_overlay(&f, b.as_ref(), modal, accent),
             }
         }
     }
-    fn item_list(&mut self, f: &Fleet, b: Option<&Ship>, accent: Ink, line: Ink) {
+    fn item_list(&mut self, b: Option<&Ship>, accent: Ink, line: Ink) {
         let tab = self.bay.tab;
-        self.txt(TABS[tab], 21.0, 87.0, WHITE, 3.0);
-        let cost = match b {
-            None => "SELECT HULL".into(),
-            Some(_) if self.mode == Mode::Sandbox => "FREE".into(),
-            Some(b) => format!("{} / {} CR", b.investment(), f.cap),
-        };
-        self.txt_right(&cost, 497.0, 90.0, PAPER, 2.0);
-        self.rect(17.0, 117.0, 485.0, 1.0, line);
+        self.txt(TABS[tab], 19.0, 87.0, WHITE, 3.0);
+        self.txt_right("LVL", 350.0, 91.0, DIM, 2.0);
+        self.rect(17.0, 117.0, 340.0, 1.0, line);
         for (j, &id) in list(tab).iter().enumerate() {
             let y = 122.0 + j as f64 * 32.0;
             let (level, paid) = b.map_or((0, 0), |b| (b.levels[id], b.paid[id]));
-            let over = self.hot(13.0, y, 411.0, 31.0, move |ui| {
+            let over = self.hot(10.0, y, 354.0, 31.0, move |ui| {
                 ui.bay.pick = id;
                 ui.bay.swap = None;
                 ui.bay.until = 0.0;
             });
             let picked = self.bay.pick == id;
             if picked || over {
-                self.panel(12.0, y, 496.0, 31.0, if over { WHITE } else { line }, if picked { accent.fade(0x32) } else { rgb(0x27303b) });
+                self.rect(10.0, y, 354.0, 31.0, rgb(if picked { 0x172c40 } else { 0x192435 }));
+                self.rect(10.0, y, 4.0, 31.0, if picked { accent } else { EDGE });
             } else {
-                self.rect(19.0, y + 30.0, 480.0, 1.0, rgb(0x39404d));
+                self.rect(17.0, y + 30.0, 341.0, 1.0, rgb(0x26364a));
             }
-            self.badge(id, 52.0, y + 15.0, 1.0);
-            self.txt(list_name(id), 96.0, y + 9.0, WHITE, 2.0);
+            self.badge(id, 45.0, y + 15.0, 1.0);
+            self.txt(list_name(id), 81.0, y + 9.0, WHITE, 2.0);
             for k in 0..MAX_LEVEL {
-                let ink = if k < paid { accent } else if k < level { JADE } else { DIM };
-                self.panel(329.0 + f64::from(k) * 18.0, y + 9.0, 14.0, 14.0, ink, if k < level { ink } else { DARK });
+                // Four upright lights.
+                let (x, y) = (307.0 + f64::from(k) * 12.0, y + 8.0);
+                let ink = if k < paid { accent } else if k < level { JADE } else { EDGE };
+                self.rect(x + 2.0, y, 3.0, 15.0, ink);
+                self.rect(x + 1.0, y + 1.0, 5.0, 13.0, ink);
+                self.rect(x, y + 2.0, 7.0, 11.0, ink);
             }
-            let gift = b.is_some_and(|b| b.gift() == Some(id)) && level == 1;
-            self.button_if(level > 0 && !gift, "-", [428.0, y + 3.0, 35.0, 24.0], PAPER, 2.0, move |ui| ui.edit_item(id, false));
-            self.button_if(level < MAX_LEVEL, "+", [469.0, y + 3.0, 35.0, 24.0], PAPER, 2.0, move |ui| ui.edit_item(id, true));
         }
         if tab > 0 {
-            self.txt("INSTALLED", 24.0, 420.0, accent, 2.0);
-            self.txt("NEW THIS ROUND", 24.0, 451.0, JADE, 2.0);
-            let help = ["SELECT A ROW TO INSPECT IT.", "USE + OR - TO CHANGE ITS LEVEL.", "BEGIN SKIRMISH LOCKS PURCHASES."];
+            self.txt("INSTALLED", 24.0, 425.0, accent, 2.0);
+            self.txt("NEW THIS ROUND", 24.0, 452.0, JADE, 2.0);
+            let help = ["SELECT A ROW TO INSPECT.", "ENTER BUYS / MINUS SELLS.", "L FOR ALL LEVELS."];
             for (i, t) in help.into_iter().enumerate() {
                 self.txt(t, 24.0, 509.0 + 29.0 * i as f64, DIM, 2.0);
             }
@@ -603,66 +710,72 @@ impl Ui {
         let mut trial = b.clone();
         trial.levels[self.bay.pick] = (trial.levels[self.bay.pick] + 1).min(MAX_LEVEL);
         let (st, after) = (b.stats(), trial.stats());
-        self.label(&format!("{}  {}", ["I", "III", "II"][b.id as usize], hull(b.id).name), 670.0, 87.0, WHITE, 3.0);
-        self.hull_art(b.id, fac, 662.0, 159.0, 78.0);
+        let full = self.is_full(f, b);
+        if full {
+            self.panel(1041.0, 113.0, 87.0, 80.0, RED, rgb(0x542124));
+        }
+        self.label(&format!("{}  {}", ["I", "III", "II"][b.id as usize], hull(b.id).name), 1085.0, 87.0, WHITE, 3.0);
+        self.hull_art(b.id, fac, 1084.0, 153.0, 69.0);
         let name = b.name.clone();
-        self.button("NAME", [717.0, 124.0, 92.0, 30.0], accent, 2.0, move |ui| {
+        self.button("NAME", [1147.0, 124.0, 109.0, 30.0], accent, 2.0, move |ui| {
             ui.bay.name = name;
             ui.bay.modal = Some(Modal::Name);
         });
-        self.button("PLANS", [717.0, 163.0, 92.0, 30.0], PAPER, 2.0, Ui::open_plans);
+        self.button("PLANS", [1147.0, 163.0, 109.0, 30.0], PAPER, 2.0, Ui::open_plans);
         if !sandbox {
-            self.button("INTEL", [530.0, 124.0, 83.0, 30.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Intel));
-            self.txt(&format!("{} K", b.kills), 539.0, 166.0, GOLD, 2.0);
-            self.honors(b.kills, fac, 543.0, 193.0);
+            self.button("INTEL", [914.0, 124.0, 106.0, 30.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Intel));
+            self.txt(&format!("{} K", b.kills), 928.0, 166.0, GOLD, 2.0);
+            self.honors(b.kills, fac, 930.0, 192.0);
         }
-        let title = if b.name.is_empty() { format!("SHIP {}", self.bay.ship + 1) } else { b.name.clone() };
-        self.label(&title, 670.0, 205.0, PAPER, 2.0);
+        let title = if full { "NO UPGRADE FITS".into() } else if b.name.is_empty() { format!("SHIP {}", self.bay.ship + 1) } else { b.name.clone() };
+        self.label(&title, 1085.0, 197.0, if full { GOLD } else { PAPER }, 2.0);
+        self.txt("SHIP", 917.0, 222.0, DIM, 2.0);
+        self.txt_right("NOW", 1133.0, 222.0, DIM, 2.0);
+        self.txt_right("NEXT", 1252.0, 222.0, accent, 2.0);
+        self.rect(915.0, 240.0, 340.0, 1.0, EDGE);
         let rows = [
             ("HP", st.hp, after.hp), ("SPEED", st.v, after.v), ("ACCEL", st.a, after.a), ("TURN", st.r, after.r), ("MASS", st.m, after.m),
             ("BATTERY", st.bat, after.bat), ("REGEN", st.regen, after.regen), ("SECTOR", st.shield, after.shield),
         ];
         for (j, (k, now, then)) in rows.into_iter().enumerate() {
-            let (y, mass) = (226.0 + 19.0 * j as f64, k == "MASS");
+            let (y, mass) = (246.0 + 18.0 * j as f64, k == "MASS");
             let show = |v| number(v, if mass { 2 } else { 1 });
-            self.txt(k, 532.0, y, DIM, 2.0);
-            if now == then {
-                self.txt_right(&show(now), 805.0, y, WHITE, 2.0);
-            } else {
-                self.txt_right(&format!("{} > {}", show(now), show(then)), 805.0, y, if then < now || mass { ORANGE } else { JADE }, 2.0);
-            }
+            self.txt(k, 917.0, y, DIM, 2.0);
+            self.txt_right(&show(now), 1133.0, y, WHITE, 2.0);
+            let (text, ink) = if now == then { ("-".into(), EDGE) } else { (show(then), if then < now || mass { ORANGE } else { JADE }) };
+            self.txt_right(&text, 1252.0, y, ink, 2.0);
         }
         if f.free {
-            self.txt("EXTRA SLOTS / TAB FOR KEYS", 541.0, 390.0, ICE, 1.0);
+            self.txt("EXTRA SLOTS / TAB FOR KEYS", 916.0, 388.0, ICE, 1.0);
             let pilot = Pilot::new(b, 0, 0);
             for (j, q) in pilot.gear().iter().enumerate() {
-                let (x, y, id) = (531.0 + 139.0 * (j / 10) as f64, 407.0 + (j % 10) as f64 * 15.0, q.id);
-                if self.hot(x, y - 2.0, 136.0, 14.0, move |ui| ui.slot_select(id)) || self.bay.swap == Some(id) {
-                    self.rect(x, y - 2.0, 135.0, 14.0, accent.fade(0x32));
+                let (x, y, id) = (916.0 + 173.0 * (j / 12) as f64, 402.0 + (j % 12) as f64 * 13.0, q.id);
+                if self.hot(x, y - 2.0, 170.0, 14.0, move |ui| ui.slot_select(id)) || self.bay.swap == Some(id) {
+                    self.rect(x, y - 2.0, 169.0, 14.0, accent.fade(0x32));
                 }
-                let text = format!("{} {} L{}", self.binding(0, q.key as usize), short_name(id), b.levels[id]);
+                let text = format!("{} {} L{}", cut(&self.binding(0, q.key as usize), 4), short_name(id), b.levels[id]);
                 self.txt(&text, x, y, GOLD, 1.0);
             }
         } else {
-            let mut y = 384.0;
+            let mut y = 397.0;
             let kinds = [("WEAPONS", &b.w, hull(b.id).weapons, [3, 4, 5, 6]), ("ABILITIES", &b.a, hull(b.id).abilities, [7, 8, 10, ACTIONS])];
             for (title, items, most, keys) in kinds {
-                self.txt(title, 534.0, y, accent, 2.0);
-                self.txt_right(&format!("{}/{most}", items.len()), 804.0, y, accent, 2.0);
+                self.txt(title, 917.0, y, accent, 2.0);
+                self.txt_right(&format!("{}/{most}", items.len()), 1251.0, y, accent, 2.0);
                 y += 19.0;
                 for (i, &id) in items.iter().enumerate() {
-                    if self.hot(529.0, y - 3.0, 280.0, 20.0, move |ui| ui.slot_select(id)) || self.bay.swap == Some(id) {
-                        self.rect(529.0, y - 3.0, 280.0, 20.0, accent.fade(0x32));
+                    if self.hot(912.0, y - 3.0, 348.0, 17.0, move |ui| ui.slot_select(id)) || self.bay.swap == Some(id) {
+                        self.rect(912.0, y - 2.0, 348.0, 17.0, accent.fade(0x32));
                     }
-                    self.txt(cut(&self.binding(dock, keys[i.min(3)]), 5), 534.0, y, GOLD, 2.0);
-                    self.txt(short_name(id), 607.0, y, WHITE, 2.0);
-                    self.txt_right(&format!("L{}", b.levels[id]), 804.0, y, JADE, 2.0);
-                    y += 18.0;
+                    self.txt(cut(&self.binding(dock, keys[i.min(3)]), 5), 919.0, y, GOLD, 2.0);
+                    self.txt(short_name(id), 1015.0, y, WHITE, 2.0);
+                    self.txt_right(&format!("L{}", b.levels[id]), 1251.0, y, JADE, 2.0);
+                    y += 17.0;
                 }
                 y += 3.0;
             }
         }
-        self.button(&format!("SELL  +{} CR", b.refund()), [535.0, 566.0, 269.0, 28.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Sell));
+        self.button(&format!("SELL HULL +{}", b.refund()), [915.0, 566.0, 340.0, 28.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Sell));
     }
     /// The slots of the fleet, and the buttons below them.
     fn dock_row(&mut self, f: &Fleet, b: Option<&Ship>, accent: Ink, line: Ink, fill: Ink) {
@@ -681,15 +794,26 @@ impl Ui {
                 }
             });
             let chosen = i == self.bay.ship;
-            let edge = if over { WHITE } else if chosen { accent } else { line };
-            self.panel(x, 627.0, w, 63.0, edge, rgb(if chosen { 0x23364b } else { 0x111a29 }));
+            let full = ship.is_some_and(|b| self.is_full(f, b));
+            let edge = if full { RED } else if over { WHITE } else if chosen { accent } else { line };
+            let back = match (full, chosen) {
+                (true, true) => 0x703222,
+                (true, false) => 0x401e1d,
+                (false, true) => 0x23364b,
+                (false, false) => 0x111a29,
+            };
+            self.panel(x, 627.0, w, 63.0, edge, rgb(back));
+            if full {
+                self.rect(x + 2.0, 627.0, w - 4.0, 3.0, GOLD);
+            }
             self.txt(&(i + 1).to_string(), x + 5.0, 635.0, PAPER, if narrow { 1.0 } else { 2.0 });
             if let Some(ship) = ship {
                 let armed = !ship.w.is_empty();
                 self.hull_art(ship.id, self.faction[dock], x + if narrow { 16.0 } else { 36.0 }, 665.0, if narrow { 27.0 } else { 41.0 });
                 self.txt_right(&ship.investment().to_string(), x + w - 4.0, 637.0, WHITE, 2.0);
-                let (text, ink) = if armed { ("CR", DIM) } else { ("ARM!", RED) };
-                self.txt_right(text, x + w - 5.0, 663.0, ink, if narrow && !armed { 1.0 } else { 2.0 });
+                let text = if !armed { "ARM!" } else if full { "MAX" } else { "CR" };
+                let ink = if full { GOLD } else if armed { DIM } else { RED };
+                self.txt_right(text, x + w - 5.0, 663.0, ink, if narrow && (!armed || full) { 1.0 } else { 2.0 });
             } else {
                 self.label("+", x + w / 2.0, 646.0, DIM, 3.0);
             }
@@ -721,38 +845,25 @@ impl Ui {
         let who = match mode {
             Mode::Sandbox => "SANDBOX".into(),
             Mode::Academy => "TRAINING".into(),
-            _ => format!("P{} / {} CR LEFT", dock + 1, f.cap - b.map_or(0, Ship::investment)),
+            _ => format!("P{} / {} CAP LEFT", dock + 1, f.cap - b.map_or(0, Ship::investment)),
         };
         self.txt(&who, 18.0, 695.0, accent, 2.0);
         let news = self.clock < self.bay.until;
-        let text = if news { self.bay.notice.clone() } else { self.bay_hint(f, b, problem.as_deref()) };
-        self.txt(&text, 267.0, 695.0, if news || problem.is_some() { GOLD } else { DIM }, 2.0);
+        if b.is_some_and(|b| self.is_full(f, b)) {
+            self.rect(258.0, 691.0, 685.0, 22.0, rgb(0x67241b));
+            self.label(&format!("{} CREDIT LIMIT PER SHIP!", f.cap), 600.0, 692.0, GOLD, 3.0);
+        } else {
+            let text = if news { self.bay.notice.clone() } else { self.bay_hint(f, b, problem.as_deref()) };
+            self.txt(&text, 267.0, 695.0, if news || problem.is_some() { GOLD } else { DIM }, 2.0);
+        }
         if self.hot(954.0, 686.0, 122.0, 32.0, Ui::pause) {
             self.rect(954.0, 686.0, 122.0, 30.0, EDGE);
         }
         self.txt("ESC MENU", 963.0, 695.0, ICE, 2.0);
     }
     fn bay_hint(&self, f: &Fleet, b: Option<&Ship>, problem: Option<&str>) -> String {
-        let (slot, (mx, my)) = (self.bay.ship, self.mouse);
         if self.mode == Mode::Academy {
             return "BUY A HULL AND A WEAPON THEN PRESS CHECK".into();
-        }
-        if let Some(b) = b {
-            let row = ((my - 122.0) / 32.0).floor();
-            let id = if row >= 0.0 { list(self.bay.tab).get(row as usize).copied() } else { None };
-            if let Some(id) = id.filter(|_| (428.0..=504.0).contains(&mx) && self.over_target()) {
-                let (name, level) = (id.info().name, b.levels[id]);
-                if mx < 464.0 && level > 0 {
-                    let back = b.price(id, level) / if level == b.paid[id] { 2 } else { 1 };
-                    return format!("REMOVE {name} LEVEL {level}   +{back} CR");
-                } else if mx > 468.0 {
-                    let buy = || format!("BUY {name} LEVEL {}   -{} CR", level + 1, b.price(id, level + 1));
-                    return f.reason(slot, id, true).unwrap_or_else(buy);
-                }
-            }
-            if problem.is_none() && f.cap - b.investment() < 100 {
-                return "NO UPGRADE FITS. UNSPENT CREDITS STAY WITH THE FLEET.".into();
-            }
         }
         if let Some(k) = self.bay.swap {
             return format!("CLICK ANOTHER {} TO SWAP KEYS", if k.is_weapon() { "WEAPON" } else { "ABILITY" });
@@ -760,7 +871,7 @@ impl Ui {
         if let Some(problem) = problem {
             return problem.into();
         }
-        if b.is_some() && f.reason(slot, self.bay.pick, true).is_some_and(|r| r.starts_with("SHIP LIMIT")) {
+        if b.is_some() && f.reason(self.bay.ship, self.bay.pick, true).is_some_and(|r| r.starts_with("SHIP LIMIT")) {
             return "SELL LEVELS OR ADD A NEW HULL".into();
         }
         "ARROWS BROWSE / ENTER BUY / MINUS SELL".into()
@@ -810,7 +921,7 @@ impl Ui {
             self.label(hull(id).name, x + 175.0, 222.0, WHITE, 3.0);
             self.hull_art(id, self.faction[self.bay.dock], x + 175.0, 321.0, 116.0);
             self.label(&format!("SPEED {} / TURN {}", number(st.v, 1), number(st.r, 1)), x + 175.0, 394.0, PAPER, 2.0);
-            self.label(&format!("{} GUNS / {} SECTORS", hull(id).weapons, st.sectors), x + 175.0, 421.0, DIM, 2.0);
+            self.label(&format!("{} WEAPONS / {} SHIELD SECTORS", hull(id).weapons, st.sectors), x + 175.0, 421.0, DIM, 2.0);
             let text = if sandbox { "SELECT" } else { "BUY  250 CR" };
             self.button_if(!poor, text, [x + 30.0, 458.0, 291.0, 46.0], c, 3.0, move |ui| {
                 ui.snapshot();
@@ -820,8 +931,14 @@ impl Ui {
                 ui.open_tab(0);
             });
         }
-        let hint = if poor { "NEED 250 CR. REMOVE EQUIPMENT OR UNDO." } else { "ADD A WEAPON TO EACH HULL BEFORE READY." };
-        self.txt(hint, 97.0, 568.0, PAPER, 2.0);
+        let hint = if poor {
+            "NEED 250 CR. REMOVE EQUIPMENT OR UNDO.".into()
+        } else if sandbox {
+            "SELECT A HULL TO BEGIN.".into()
+        } else {
+            format!("{} CREDIT LIMIT PER SHIP!", f.cap)
+        };
+        self.txt(&hint, 97.0, 565.0, GOLD, 3.0);
         self.button("PLANS", [752.0, 551.0, 182.0, 46.0], PAPER, 2.0, Ui::open_plans);
         self.button("BACK", [962.0, 551.0, 219.0, 46.0], PAPER, 2.0, |ui| ui.bay.modal = None);
     }
@@ -929,6 +1046,19 @@ impl Ui {
         self.button_if(fine, "APPLY", [210.0, 559.0, 222.0, 47.0], c, 2.0, Ui::apply_plan);
         self.button("BACK", [901.0, 559.0, 174.0, 47.0], PAPER, 2.0, |ui| ui.bay.modal = Some(Modal::Plans));
     }
+}
+
+/// Breaks a text into lines of at most `most` letters.
+fn wrap_words(text: &str, most: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.is_empty() => line.push_str(word),
+            Some(line) if line.len() + 1 + word.len() <= most => *line += &format!(" {word}"),
+            _ => lines.push(word.into()),
+        }
+    }
+    lines
 }
 
 /// What a key adds to a name.

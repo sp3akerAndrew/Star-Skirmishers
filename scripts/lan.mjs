@@ -12,6 +12,7 @@ const files = {
   '/light.html': 'text/html; charset=utf-8',
   '/star-skirmishers-light.js': 'text/javascript',
   '/star-skirmishers-light_bg.wasm': 'application/wasm',
+  '/sounds.bin': 'application/octet-stream',
 }
 if (!net.isIPv4(host ?? '')) throw Error('Give the address of this computer in the network, such as 192.168.1.20.')
 const pathOf = request => request.url.split('?')[0]

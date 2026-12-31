@@ -1,6 +1,6 @@
 //! Makes the samples of each sound for the desktop program. The formulas are those of the Web Audio standard, so the
 //! desktop program sounds like the browser.
-use crate::sound::Wave;
+use crate::sound::{Wave, RECORDED_RATE};
 use std::f64::consts::TAU;
 
 /// More sounds than this at once are only noise, and each one costs time.
@@ -13,6 +13,8 @@ enum Source {
     Tone(Wave, f64),
     /// A low-pass filter over random samples: its factors, and the last two samples that went in and came out.
     Noise([f64; 5], [f64; 4]),
+    /// A recorded sound and the position in it. Its pitch is a factor.
+    Recorded(&'static [i16], f64),
 }
 struct Voice {
     source: Source,
@@ -30,10 +32,12 @@ struct Voice {
 pub struct Mixer {
     voices: Vec<Voice>,
     random: u32,
+    /// Recorded sounds have a compressor of their own, so that shots stay sharp when many sound at once.
+    bus: Compressor,
 }
 impl Default for Mixer {
     fn default() -> Mixer {
-        Mixer { voices: Vec::with_capacity(MOST), random: 0x9E37_79B9 }
+        Mixer { voices: Vec::with_capacity(MOST), random: 0x9E37_79B9, bus: Compressor::new() }
     }
 }
 impl Mixer {
@@ -42,6 +46,9 @@ impl Mixer {
     }
     pub fn noise(&mut self, from: f64, seconds: f64, level: f64, delay: f64, to: f64) {
         self.add(Source::Noise([0.0; 5], [0.0; 4]), from, to, seconds, level.max(SILENT), delay);
+    }
+    pub fn sample(&mut self, samples: &'static [i16], level: f64, pitch: f64) {
+        self.add(Source::Recorded(samples, 0.0), pitch, pitch, samples.len() as f64 / RECORDED_RATE / pitch, level, 0.0);
     }
     fn add(&mut self, source: Source, from: f64, to: f64, seconds: f64, level: f64, delay: f64) {
         if self.voices.len() < MOST {
@@ -53,20 +60,27 @@ impl Mixer {
     }
     /// The next sample of all sounds together, from -1 to 1.
     pub fn next(&mut self, rate: f64) -> f32 {
-        let mut sum = 0.0;
+        let (mut sum, mut recorded) = (0.0, 0.0);
         let random = &mut self.random;
         self.voices.retain_mut(|v| {
             if v.time >= 0.0 {
-                sum += v.sample(rate, random);
+                let to = if matches!(v.source, Source::Recorded(..)) { &mut recorded } else { &mut sum };
+                *to += v.sample(rate, random);
             }
             v.time += 1.0 / rate;
             v.time < v.seconds
         });
-        sum.clamp(-1.0, 1.0) as f32
+        (sum + self.bus.press(recorded, rate)).clamp(-1.0, 1.0) as f32
     }
 }
 impl Voice {
     fn sample(&mut self, rate: f64, random: &mut u32) -> f64 {
+        if let Source::Recorded(samples, at) = &mut self.source {
+            let (i, part) = (*at as usize, at.fract());
+            let one = |i: usize| samples.get(i).map_or(0.0, |s| f64::from(*s) / 32768.0);
+            *at += self.pitch * RECORDED_RATE / rate;
+            return (one(i) + (one(i + 1) - one(i)) * part) * self.level;
+        }
         // Noise starts within 6 ms instead of at once, which would click.
         let rise = if matches!(self.source, Source::Noise(..)) { 0.006 } else { 0.0 };
         if self.samples == 0 {
@@ -106,7 +120,43 @@ impl Voice {
                 *last = [x, last[0], y, last[2]];
                 y * level
             }
+            Source::Recorded(..) => 0.0,
         }
+    }
+}
+
+/// Makes loud moments quieter, with the curve of the Web Audio standard for a threshold of -12 dB, a knee of 30 dB and a
+/// ratio of 5.
+struct Compressor {
+    /// How sharply the knee bends.
+    bend: f64,
+    /// Makes up for the loudness that is lost.
+    gain: f64,
+    level: f64,
+}
+const THRESHOLD: f64 = 0.251_188_643_150_958; // -12 dB
+impl Compressor {
+    fn new() -> Compressor {
+        // The bend at which the knee ends as steep as the ratio asks for.
+        let end = 10f64.powf(18.0 / 20.0);
+        let (mut low, mut high) = (0.1, 10000.0);
+        for _ in 0..40 {
+            let bend = f64::sqrt(low * high);
+            let slope = (Self::curve(bend, end * 1.001) / Self::curve(bend, end)).ln() / 1.001f64.ln();
+            if slope < 1.0 / 5.0 { high = bend } else { low = bend }
+        }
+        let bend = f64::sqrt(low * high);
+        Compressor { bend, gain: (1.0 / Self::curve(bend, 1.0)).powf(0.6), level: 0.0 }
+    }
+    fn curve(bend: f64, x: f64) -> f64 {
+        if x < THRESHOLD { x } else { THRESHOLD + (1.0 - (-bend * (x - THRESHOLD)).exp()) / bend }
+    }
+    fn press(&mut self, x: f64, rate: f64) -> f64 {
+        let loud = x.abs();
+        let time = if loud > self.level { 0.002 } else { 0.145 };
+        self.level += (loud - self.level) / (time * rate);
+        let share = if self.level > THRESHOLD { Self::curve(self.bend, self.level) / self.level } else { 1.0 };
+        x * share * self.gain
     }
 }
 
@@ -161,6 +211,25 @@ mod tests {
         assert!(loudest(&mut m, 0.05) > 0.03);
         loudest(&mut m, 0.26);
         assert!(m.voices.is_empty());
+    }
+    #[test]
+    fn recorded_sounds_play_to_their_end_and_loud_ones_are_pressed() {
+        static LOUD: [i16; 3200] = [32767; 3200];
+        let mut m = Mixer::default();
+        m.sample(&LOUD, 0.1, 1.0);
+        let quiet = loudest(&mut m, 0.0995);
+        assert!((0.1..0.25).contains(&quiet), "{quiet}");
+        loudest(&mut m, 0.002);
+        assert!(m.voices.is_empty());
+        for _ in 0..6 {
+            m.sample(&LOUD, 1.0, 1.0);
+        }
+        loudest(&mut m, 0.05);
+        assert!(m.next(RATE) <= 1.0);
+        let all = crate::sound::Pack::read(include_bytes!("../../../sound/sounds.bin")).unwrap();
+        for name in ["w1", "w17hit", "wreck", "sector", "a14"] {
+            assert!(all.sound(name).is_some_and(|s| s.len() > 1000), "{name}");
+        }
     }
     #[test]
     fn many_sounds_stay_within_the_limits() {

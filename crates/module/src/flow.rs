@@ -3,7 +3,7 @@ use crate::debug::{note, EVENTS};
 use crate::fight::{begin_fight, end_fight};
 use crate::tables::*;
 use shared::encode;
-use shared::fleet::{income, standing, Fleet, ROUNDS};
+use shared::fleet::{income, standing, Fleet, ROUNDS, TIE};
 use spacetimedb::rand::Rng;
 use spacetimedb::{Identity, ReducerContext, ScheduleAt, Table, TimeDuration};
 
@@ -46,17 +46,15 @@ pub fn mark_ready(ctx: &ReducerContext, mine: Seat) -> bool {
     seats.len() == 2 && seats.iter().all(|s| s.ready)
 }
 
-/// Opens the design phase. A replay after mutual destruction pays nothing.
-pub fn start_design(ctx: &ReducerContext, room: Room, replaying: bool) -> Result<(), String> {
+/// Opens the design phase and pays both players.
+pub fn start_design(ctx: &ReducerContext, room: Room) -> Result<(), String> {
     for s in seats_of(ctx, room.id) {
         let row = ctx.db.fleet().player().find(s.player);
         let mut f = match &row {
             Some(row) => read_fleet(&row.base)?,
             None => Fleet::standard(s.faction.ok_or("CHOOSE A FACTION FIRST")?),
         };
-        if !replaying {
-            f.cash += income(&room.history, s.side);
-        }
+        f.cash += income(&room.history, s.side);
         let base = encode(&f);
         let next = FleetRow { player: s.player, draft: base.clone(), base, lead: row.as_ref().map_or(0, |r| r.lead) };
         if row.is_some() {
@@ -65,7 +63,7 @@ pub fn start_design(ctx: &ReducerContext, room: Room, replaying: bool) -> Result
             ctx.db.fleet().insert(next);
         }
     }
-    enter(ctx, Room { replaying, ..room }, Phase::Design);
+    enter(ctx, room, Phase::Design);
     Ok(())
 }
 
@@ -83,12 +81,11 @@ pub fn start_fight(ctx: &ReducerContext, room: Room) -> Result<(), String> {
     begin_fight(ctx, id)
 }
 
-/// Called by live combat when a skirmish is decided. No winner means mutual destruction.
+/// Called by live combat when a skirmish is decided. No winner means a tie.
 pub fn finish_skirmish(ctx: &ReducerContext, id: u64, winner: Option<u8>) -> Result<(), String> {
     let Some(mut room) = ctx.db.room().id().find(id).filter(|r| r.phase == Phase::Fight) else { return Ok(()) };
     end_fight(ctx, id);
-    let Some(winner) = winner else { return start_design(ctx, room, true) };
-    room.history.push(winner);
+    room.history.push(winner.unwrap_or(TIE));
     enter(ctx, room, Phase::Results);
     Ok(())
 }
@@ -96,7 +93,7 @@ pub fn finish_skirmish(ctx: &ReducerContext, id: u64, winner: Option<u8>) -> Res
 /// Both players chose to go on from the results screen.
 pub fn continue_match(ctx: &ReducerContext, room: Room) -> Result<(), String> {
     if !standing(&room.history, ROUNDS).complete {
-        return start_design(ctx, room, false);
+        return start_design(ctx, room);
     }
     // A rematch starts from the faction screen with new fleets.
     for s in seats_of(ctx, room.id) {

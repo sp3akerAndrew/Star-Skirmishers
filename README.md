@@ -1,4 +1,4 @@
-# Star Skirmishers 1.11 in Rust
+# Star Skirmishers 1.13 in Rust
 
 The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. The client without Bevy is the one for browsers, and the Bevy one is a desktop program. The JavaScript original is in `js/` for comparison.
 

@@ -1,11 +1,12 @@
 //! Menus, settings, custom rules, the sandbox, and the choice of a ship to deploy.
 use crate::app::{item_ink, Mode, Screen, Ui};
+use crate::canvas::rgb;
 use crate::draw::*;
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use shared::catalog::{hull, list, Item};
 use shared::combat::{Behavior, Game, Options, Pilot};
-use shared::fleet::{build_cpu, Fleet, Seen, Ship};
+use shared::fleet::{build_cpu, Fleet, Seen, Ship, STYLES};
 use shared::math::{frame, wrap, Point, H, TAU, W};
 
 pub const SKILLS: [&str; 3] = ["EASY", "NORMAL", "HARD"];
@@ -252,7 +253,7 @@ impl Ui {
         for j in 0..still + o.moving as usize {
             let mut f = Fleet { cash: 1000, ..Fleet::new(2000, 1, false, Some(self.faction[1])) };
             if j < bots {
-                build_cpu(&mut f, (j * 5 + 5) % 12, 1, Seen::default(), self.skill);
+                build_cpu(&mut f, (j * 5 + 5) % STYLES, 1, Seen::default(), self.skill);
             } else {
                 f.purchase(0, 1);
             }
@@ -260,7 +261,7 @@ impl Ui {
         }
         let opts = Options {
             planet: o.planet, moon: Some(o.orbit), rocks: o.rocks as u32, practice: true, invincible: o.invincible, infinite: o.infinite,
-            respawn: o.respawn, classic: false,
+            respawn: o.respawn, classic: false, predict: false,
             behavior: [Behavior::Passive, Behavior::Evasive, Behavior::Aggressive, Behavior::Normal][o.behavior as usize],
         };
         let seed = (platform::random() * 4_294_967_296.0) as u32;
@@ -309,7 +310,7 @@ impl Ui {
         let (fac, ink) = (self.faction[dock], faction_ink(self.faction[dock]));
         self.deep_space();
         self.txt(if self.deploying { "SEND A RESERVE" } else { "CHOOSE LEAD SHIP" }, 36.0, 28.0, ink, 4.0);
-        let who = format!("{} / P{} / SKIRMISH {}", self.team_name(dock), dock + 1, self.record.len() + 1);
+        let who = format!("{} / P{} / SKIRMISH {}", self.team_name(dock), dock + 1, self.skirmish());
         self.txt_right(&who, 1241.0, 35.0, PAPER, 2.0);
         let (page, pages) = (self.bay.ship / 4, f.ships.len().div_ceil(4));
         for k in 0..4 {
@@ -320,22 +321,26 @@ impl Ui {
             let over = ready && self.hot(x, 91.0, 296.0, 463.0, move |ui| ui.bay.ship = j);
             let chosen = self.bay.ship == j;
             let line = if over { WHITE } else if chosen { ink } else { EDGE };
-            self.panel(x, 91.0, 296.0, 463.0, line, crate::canvas::rgb(if chosen { 0x163047 } else { 0x0b131e }));
+            self.panel(x, 91.0, 296.0, 463.0, line, rgb(if chosen { 0x163047 } else { 0x0b131e }));
             let Some(b) = ship else {
                 self.label(if j >= f.ships.len() { "LOCKED" } else { "EMPTY" }, x + 148.0, 310.0, EDGE, 2.0);
                 continue;
             };
+            let destroyed = reserve.as_ref().is_some_and(|r| r.0.hp <= 0.0);
+            self.c.alpha(if destroyed { 0.55 } else { 1.0 });
             self.label(&format!("{} {}", j + 1, b.title()), x + 148.0, 107.0, if ready { WHITE } else { DIM }, 2.0);
-            self.hull_art(b.id, fac, x + 148.0, 168.0, 68.0);
+            self.hull_picture(b.id, fac, x + 148.0, 168.0, 68.0, destroyed);
             let state = if ready {
                 format!("{} CR / {} {}", b.investment(), b.kills, if b.kills == 1 { "KILL" } else { "KILLS" })
-            } else if reserve.as_ref().is_none_or(|r| r.0.hp <= 0.0) {
-                "DESTROYED".into()
+            } else if destroyed {
+                String::new()
             } else {
                 "EXITING".into()
             };
             self.label(&state, x + 148.0, 211.0, if ready { ink } else { RED }, 2.0);
-            self.honors(b.kills, fac, x + 20.0, 143.0);
+            if !destroyed {
+                self.honors(b.kills, fac, x + 20.0, 143.0);
+            }
             if let Some((s, _)) = reserve.filter(|r| r.0.hp > 0.0) {
                 self.txt(&format!("HP {}", s.hp.ceil()), x + 14.0, 173.0, WHITE, 2.0);
                 self.c.save();
@@ -345,8 +350,13 @@ impl Ui {
             }
             for (row, id) in equipment(b).into_iter().enumerate() {
                 let y = 248.0 + 21.0 * row as f64;
-                self.txt(list_name(id), x + 14.0, y, item_ink(id), 2.0);
-                self.txt_right(&format!("L{}", b.levels[id]), x + 280.0, y, ink, 2.0);
+                self.txt(list_name(id), x + 14.0, y, if destroyed { rgb(0xa5acb6) } else { item_ink(id) }, 2.0);
+                self.txt_right(&format!("L{}", b.levels[id]), x + 280.0, y, if destroyed { rgb(0xa5acb6) } else { ink }, 2.0);
+            }
+            self.c.alpha(1.0);
+            if destroyed {
+                self.rect(x + 12.0, 200.0, 272.0, 36.0, rgb(0x20262f));
+                self.label("DESTROYED", x + 148.0, 211.0, rgb(0xbcc1cb), 2.0);
             }
         }
         for i in 0..f.ships.len() {
