@@ -3,7 +3,7 @@ import { factions } from '../../src/catalog.mjs';
 import { version as rules } from '../../src/version.mjs';
 import { report } from './debug';
 import { pickReplacement, queueKeys, tickFight } from './combat';
-import spacetimedb, { awayTimer, debugLog, fightTimer, fleet, match, ReportKind, seatsOf, sentCount, snapshot, type Ctx } from './schema';
+import spacetimedb, { awayTimer, debugLog, fightTimer, fleet, match, ReportKind, seatsOf, sentCount, sighting, type Ctx } from './schema';
 import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
 import { saveLog, saveReport } from './feedback';
 import { design, FleetEdit } from './shipyard';
@@ -48,7 +48,6 @@ export const pickFaction = spacetimedb.reducer({ faction: t.u8() }, (ctx, { fact
 
 export const submitFleet = spacetimedb.reducer({ edits: t.array(FleetEdit), lead: t.u8() }, (ctx, { edits, lead }) => {
   const { mine, m } = current(ctx, 'design');
-  if (m.replaying && edits.length) throw new SenderError('NO PURCHASES IN A REPLAY');
   const row = ctx.db.fleet.player.find(ctx.sender)!;
   ctx.db.fleet.player.update({ ...row, draft: JSON.stringify(design(row.base, edits, lead)), lead });
   if (markReady(ctx, mine)) startFight(ctx, m);
@@ -149,8 +148,8 @@ export const mySeats = spacetimedb.view({ name: 'my_seats', public: true }, t.ar
 export const myFleet = spacetimedb.view({ name: 'my_fleet', public: true }, t.option(fleet.rowType),
   ctx => ctx.db.fleet.player.find(ctx.sender) ?? undefined);
 
-export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(snapshot.rowType),
-  ctx => ctx.db.snapshot.player.find(ctx.sender) ?? undefined);
+export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(sighting.rowType),
+  ctx => ctx.db.sighting.player.find(ctx.sender) ?? undefined);
 
 const LossInfo = t.row('LossInfo', { id: t.u64().primaryKey(), side: t.u8(), at: t.f32() });
 

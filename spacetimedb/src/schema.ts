@@ -10,9 +10,9 @@ export const match = table({ name: 'match' }, {
   id: t.u64().primaryKey().autoInc(),
   code: t.string().unique(),
   phase: Phase,
-  // The winning side of each scored skirmish.
+  // The winning side of each skirmish, or 2 for a tie, which gives no point.
   history: t.array(t.u8()),
-  // After mutual destruction both fleets repair and only the lead ship may change.
+  // No longer used. A column can only be removed together with all matches.
   replaying: t.bool(),
   // Set once the phase is over. The winner stays empty if both players lost their connection.
   winner: t.option(t.u8()),
@@ -85,7 +85,7 @@ export const pilotInput = table({ name: 'pilot_input' }, {
   keys: t.array(t.u16()),
 });
 
-export const snapshot = table({ name: 'snapshot' }, {
+export const sighting = table({ name: 'sighting' }, {
   player: t.identity().primaryKey(),
   matchId: t.u64().index('btree'),
   step: t.u32(),
@@ -146,7 +146,7 @@ export const sentCount = table({ name: 'sent_count' }, {
   logs: t.u32(),
 });
 
-const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, snapshot, destroyed, fightTimer, debugSetting, report, debugLog, sentCount });
+const spacetimedb = schema({ match, seat, fleet, connection, awayTimer, fight, simState, pilotInput, sighting, destroyed, fightTimer, debugSetting, report, debugLog, sentCount });
 export default spacetimedb;
 
 type S = InferSchema<typeof spacetimedb>;

@@ -1,6 +1,7 @@
 import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp, type Identity } from 'spacetimedb';
 import { commit, income, result } from '../../src/fleet.mjs';
+import { tie } from '../../src/protocol.mjs';
 import { beginFight, endFight } from './combat';
 import { EVENTS, note } from './debug';
 import { match, seatsOf, type Ctx, type Seat } from './schema';
@@ -10,6 +11,8 @@ export type Match = Infer<typeof match.rowType>;
 type PhaseName = Match['phase']['tag'];
 
 const ROUNDS = 5;
+/** The results as the shared rules want them, with a tie as -1. The column is an array of bytes, which cannot hold a -1. */
+const ledger = (history: Iterable<number>) => Array.from(history, side => (side === tie ? -1 : side));
 const AWAY_MICROS = 30_000_000n;
 // No 0, 1, I, L or O, which are easy to misread.
 const CODE_LETTERS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -45,18 +48,18 @@ export function markReady(ctx: Ctx, mine: Seat): boolean {
   return seats.length === 2 && seats.every(s => s.ready);
 }
 
-/** Opens the design phase. A replay after mutual destruction pays nothing. */
-export function startDesign(ctx: Ctx, m: Match, replaying = false) {
+/** Opens the design phase and pays both players. */
+export function startDesign(ctx: Ctx, m: Match) {
   for (const s of seatsOf(ctx, m.id)) {
     const row = ctx.db.fleet.player.find(s.player);
     const f = row ? (JSON.parse(row.base) as Fleet) : newFleet(s.faction!);
-    if (!replaying) f.cash += income(m.history, s.side);
+    f.cash += income(ledger(m.history), s.side);
     const json = JSON.stringify(f);
     const next = { player: s.player, base: json, draft: json, lead: row?.lead ?? 0 };
     if (row) ctx.db.fleet.player.update(next);
     else ctx.db.fleet.insert(next);
   }
-  enter(ctx, m, 'design', { replaying });
+  enter(ctx, m, 'design');
 }
 
 /** Both designs are in. Purchases become permanent and the fight begins. */
@@ -72,18 +75,17 @@ export function startFight(ctx: Ctx, m: Match) {
   beginFight(ctx, m.id);
 }
 
-/** Called by live combat when a skirmish is decided. A winner of -1 means mutual destruction. */
+/** Called by live combat when a skirmish is decided. A winner of -1 means a tie. */
 export function finishSkirmish(ctx: Ctx, matchId: bigint, winner: -1 | 0 | 1) {
   const m = ctx.db.match.id.find(matchId);
   if (m?.phase.tag !== 'fight') return;
   endFight(ctx, matchId);
-  if (winner < 0) startDesign(ctx, m, true);
-  else enter(ctx, m, 'results', { history: [...m.history, winner] });
+  enter(ctx, m, 'results', { history: [...m.history, winner < 0 ? tie : winner] });
 }
 
 /** Both players chose to go on from the results screen. */
 export function continueMatch(ctx: Ctx, m: Match) {
-  if (!result(m.history, ROUNDS).complete) return startDesign(ctx, m);
+  if (!result(ledger(m.history), ROUNDS).complete) return startDesign(ctx, m);
   // A rematch starts from the faction screen with new fleets.
   for (const s of seatsOf(ctx, m.id)) {
     ctx.db.fleet.player.delete(s.player);
@@ -107,7 +109,7 @@ export function removePlayer(ctx: Ctx, mine: Seat, ending: 'left' | 'disconnecte
   }
   if (m.phase.tag === 'over') return;
   // A match that already has a winner keeps that result, also while the skirmishes after it are played.
-  const decided = result(m.history, ROUNDS).winner;
+  const decided = result(ledger(m.history), ROUNDS).winner;
   // If the other player is away as well, the connection problem may not be theirs, so nobody wins.
   const nobody = ending === 'disconnected' && seatsOf(ctx, m.id).every(s => s.awayUntil);
   enter(ctx, m, 'over', decided >= 0

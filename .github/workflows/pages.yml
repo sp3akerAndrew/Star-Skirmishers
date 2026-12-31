@@ -47,7 +47,7 @@ jobs:
       - run: node check-server.mjs
       - run: |
           mkdir site
-          cp Star_Skirmishers_1.11.html site/index.html
+          cp Star_Skirmishers_1.13.html site/index.html
       # The browser Rust client is already built. If the rust-page branch exists, its files are served under /rust/.
       - run: |
           found=0

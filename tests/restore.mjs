@@ -11,8 +11,8 @@ function advance(g,keys){deploy(g);g.step(keys);const n=g.events.length;g.events
 // Record CPU fights, then replay the same keys with a save and restore every few steps.
 let finished=0,replaced=0
 const covered=new Set()
-for(let z=0;z<12;z++){
- const teams=[z%12,(z*7+5)%12].map((n,j)=>{const f=fleet(2000,6,false,(z>>j)%4);f.cash=4000;buildCPU(f,n,3,new Set());return f})
+for(let z=0;z<16;z++){
+ const teams=[z,(z*7+5)%16].map((n,j)=>{const f=fleet(2000,6,false,(z>>j)%4);f.cash=4000;buildCPU(f,n,3,new Set());return f})
  const open=[0,0],opts={moon:z%2===0},whole=duel(copy(teams),open,9000+z,opts),keys=[],marks=[],every=z?37:1,limit=z?14400:1200
  while(keys.length<limit&&!whole.done){
   replaced+=whole.need.length;deploy(whole)
@@ -37,7 +37,7 @@ for(let z=0;z<12;z++){
  assert.deepEqual(g.teams.map(f=>f.map(s=>s?.build.kills)),whole.teams.map(f=>f.map(s=>s?.build.kills)))
 }
 assert(finished>=6,'finished '+finished);assert(replaced>5)
-for(const k of ['w1','w4','w9','shard','wave'])assert(covered.has(k),k)
+for(const k of ['w1','w4','w17','shard','wave'])assert(covered.has(k),k)
 // Values that plain JSON loses: endless mines, an endless cloak and an active burn.
 {
  const make=seq=>{const f=fleet(50000,2,true);f.cash=99999;purchase(f,0,0);for(const k of seq.split(' '))assert(changeLevel(f,0,k));return f}
@@ -52,6 +52,21 @@ for(const k of ['w1','w4','w9','shard','wave'])assert(covered.has(k),k)
  assert.equal(h.ships[1].burn,t.burn);assert.deepEqual(parsed(h),JSON.parse(text))
  for(let i=0;i<240;i++){advance(g,[[],[]]);advance(h,[[],[]])}
  assert.deepEqual(parsed(h),parsed(g));assert.notEqual(g.save(),text)
+}
+// A wave remembers which shots it has touched, and a supercharge and an armed self-destruct go on.
+{
+ const make=seq=>{const f=fleet(50000,2,true);f.cash=99999;purchase(f,0,0);for(const k of seq.split(' '))assert(changeLevel(f,0,k));return f}
+ const teams=[make('a7 a14 a12'),make('w11 w11 w11')],g=duel(copy(teams),[0,0],777,{rocks:0,planet:false}),[s,t]=g.ships
+ Object.assign(s,{x:400,y:500,angle:0});Object.assign(t,{x:550,y:500,angle:Math.PI})
+ advance(g,[[],input(3)]);advance(g,[input(7),[]]);advance(g,[input(8,10),[]])
+ let h=restore(copy(teams),g.save()),touched=0
+ for(let i=0;i<1100&&!g.done;i++){
+  const keys=[i===400||i===420?input(10):[],[]]
+  for(const x of [g,h])advance(x,keys)
+  touched+=g.waves.some(w=>w.intercepted?.size);h=restore(copy(teams),h.save())
+  assert.deepEqual(parsed(h),parsed(g),'wave step '+i)
+ }
+ assert(touched>5&&s.scuttled)
 }
 // Restore on every step of an escape, the break for a replacement, and the last three seconds.
 {

@@ -5,7 +5,7 @@ let audio
 
 function unlock(){
   if(!window.AudioContext)return
-  if(!audio)audio=new AudioContext()
+  if(!audio)try{audio=new window.AudioContext();loadSounds()}catch{return}
   if(audio.state==='suspended')audio.resume().catch(()=>{})
 }
 
@@ -20,25 +20,25 @@ function tone(hz,to,dur,vol,shape ='triangle'){
 function mute(){soundOn=!soundOn;tone(540,380,.12,.05)}
 
 let soundOn=true,solo=true,state='home',lastScreen,pausedAt,game,clock=0,accum=0,previous=0,timer=0
-let faction=[0,1],fleets,record=[],queue=[],open=[],style=0,seen,hand,advance,deploying=false,capture=null
-const defaults=[['KeyW','KeyA','KeyD','KeyF','KeyG','KeyH','KeyT','KeyV','KeyB','Digit1','KeyC'],
-['ArrowUp','ArrowLeft','ArrowRight','Numpad4','Numpad5','Numpad6','Numpad8','Numpad1','Numpad2','NumpadSubtract','Numpad3']]
+let faction=[0,1],fleets,record=[],ledger=[],queue=[],open=[],style=0,seen,hand,advance,deploying=false,capture=null
+const defaults=[['KeyW','KeyA','KeyD','KeyF','KeyG','KeyH','KeyT','KeyV','KeyB','Digit1','KeyC','KeyS'],
+['ArrowUp','ArrowLeft','ArrowRight','Numpad4','Numpad5','Numpad6','Numpad8','Numpad1','Numpad2','NumpadSubtract','Numpad3','ArrowDown']]
 let bindings=clone(defaults)
 try{
   const saved=JSON.parse(localStorage.getItem('ss11-bindings'))
-  if(saved?.length===2&&saved.every(row=>[10,11].includes(row.length)&&row.every(k=>typeof k==='string'))){
+  if(saved?.length===2&&saved.every(row=>[10,11,12].includes(row.length)&&row.every(k=>typeof k==='string'))){
     const taken=new Set(saved.flat())
-    for(const [i,row] of saved.entries())if(row.length===10){
-      const key=[defaults[i][10],'KeyZ','KeyX','KeyQ','Digit9','KeyU'].find(k=>!taken.has(k))
+    for(const [i,row] of saved.entries())while(row.length<12){
+      const key=[defaults[i][row.length],'KeyZ','KeyX','KeyQ','Digit9','KeyU'].find(k=>!taken.has(k))
       row.push(key);taken.add(key)
     }
-    if(!taken.has(undefined)&&taken.size===22&&!['Escape','Tab','KeyM','Backquote'].some(key=>taken.has(key)))bindings=saved
+    if(!taken.has(undefined)&&taken.size===24&&!['Escape','Tab','KeyM','Backquote'].some(key=>taken.has(key)))bindings=saved
   }
 }catch{}
 
 function binding(i,k){
-  const code=bindings[i][k]||extraKeys[k-11]||'?'
-  const compact={Space:'SPACE',Backspace:'BKSP',BracketLeft:'LBRK',BracketRight:'RBRK',ControlLeft:'LCTRL',ControlRight:'RCTRL',Semicolon:'SEMI',Backslash:'BSL',Slash:'SL',Period:'DOT',Comma:'CMMA',Quote:'QUOT',Backquote:'TICK',CapsLock:'CAPS',Delete:'DEL',NumpadAdd:'N+',NumpadSubtract:'N-',NumpadEnter:'NENT',NumpadDecimal:'N.',AltLeft:'LALT',AltRight:'RALT'}
+  const code=bindings[i][k]||extraKeys[k-12]||'?'
+  const compact={Mouse0:'LMB',Mouse1:'MMB',Mouse2:'RMB',Mouse3:'MB4',Mouse4:'MB5',Space:'SPACE',Backspace:'BKSP',BracketLeft:'LBRK',BracketRight:'RBRK',ControlLeft:'LCTRL',ControlRight:'RCTRL',Semicolon:'SEMI',Backslash:'BSL',Slash:'SL',Period:'DOT',Comma:'CMMA',Quote:'QUOT',Backquote:'TICK',CapsLock:'CAPS',Delete:'DEL',NumpadAdd:'N+',NumpadSubtract:'N-',NumpadEnter:'NENT',NumpadDecimal:'N.',AltLeft:'LALT',AltRight:'RALT'}
   return compact[code]||code.replace(/^Key|^Arrow|^Digit/,'').replace('Numpad','N').replace('ShiftLeft','LSHFT').replace('ShiftRight','RSHFT').toUpperCase()
 }
 
@@ -67,9 +67,12 @@ function readKeys(i){
 const spareKeys=['KeyQ','KeyE','KeyR','KeyY','KeyU','KeyI','KeyO','KeyP','KeyJ','KeyN','KeyX','KeyZ','KeyC','Space',
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(c=>!['K','L','M'].includes(c)).map(c=>'Key'+c),
   ...'1234567890'.split('').map(n=>'Digit'+n),'Comma','Period','Slash','Minus','Equal','Semicolon']
-function availableExtras(){return Array.from(new Set(spareKeys)).filter(k=>!bindings.some(r=>r.includes(k))).slice(0,13)}
+function availableExtras(){return Array.from(new Set(spareKeys)).filter(k=>!bindings.some(r=>r.includes(k))).slice(0,17)}
 let extraKeys=availableExtras()
+// Something on the screen may have changed.
+let redraw=true
 function go(next){
+  redraw=true
   if(['results','over','online','home'].includes(next))sendLog()
   if(next==='launch'||next==='home'||next==='fight'&&state!=='pause'){bursts=[];rumble=0}
   if(next==='home'){if(mode==='online')closeOnline();mode='standard';matchLen=5;options={};returnRange=false;modal='';game=null;training=null}
@@ -92,32 +95,28 @@ function startSelected(){if(mode==='online')return onlinePick();start(...selecti
 
 function start(first,second=solo?-1:1){
   selections=[first,second]
-  replaying=false
-  modal='';intel=[{},{}];faction=[first,second===-1?Math.floor(Math.random()*4):second];record=[]
+  modal='';intel=[{},{}];faction=[first,second===-1?Math.floor(Math.random()*4):second];record=[];ledger=[]
   fleets=[0,1].map(i=>fleet(options.cap,options.slots,false,faction[i]))
   if(mode==='sandbox'){
     fleets[0]=fleet(99999,1,options.free,first);fleets[0].cash=99999;startBay(0);return
   }
-  style=Math.floor(Math.random()*12);seen=new Set()
+  style=Math.floor(Math.random()*strategies.length);seen=new Set()
   nextRound()
 }
 
-function nextRound(replay=false){
-  replaying=replay
+function nextRound(){
   game=null;open=[]
-  if(!replay){
-    fleets.forEach((f,i)=>f.cash+=!record.length&&mode==='custom'?options.credits:income(record,i))
-    if(solo)buildCPU(fleets[1],style,record.length+1,seen,levelAI)
-  }
+  fleets.forEach((f,i)=>f.cash+=!ledger.length&&mode==='custom'?options.credits:income(ledger,i))
+  if(solo)buildCPU(fleets[1],style,ledger.length+1,seen,levelAI)
   if(solo)open[1]=fleets[1].ships.findIndex(Boolean)
   queue=solo?[0]:record.length%2?[1,0]:[0,1]
-  drafts=[];replacementSlots={};nextPilot(replay)
+  drafts=[];replacementSlots={};nextPilot()
 }
 
-function nextPilot(replay){
+function nextPilot(){
   if(!queue.length){go('ready');return}
   const i=queue.shift()
-  handoff(i,()=>replay?deployScreen(i,false):startBay(i),replay?'DEPLOYMENT':'DESIGN BAY')
+  handoff(i,()=>startBay(i),'DESIGN BAY')
 }
 
 function handoff(i,fn,where){
@@ -141,10 +140,10 @@ function dispatch(){
     go('resumeReady')
   }else{
     drafts[dock]={undo:undoList,base,slot:shipIndex}
-    open[dock]=shipIndex;nextPilot(replaying)
+    open[dock]=shipIndex;nextPilot()
   }
 }
-let replaying=false
+
 function askReplacement(i){
  if(solo&&i===1){
    replacementSlots[1]=game.reserves(1)[0].slot
@@ -164,14 +163,13 @@ function resumeBattle(){
 }
 function editDraft(i){
  handoff(i,()=>{
-   if(replaying)return deployScreen(i,false)
    startBay(i);base=drafts[i].base;undoList=drafts[i].undo;selectShip(drafts[i].slot)
- },replaying?'CHANGE SELECTION':'SHIP DESIGN')
+ },'SHIP DESIGN')
 }
 function readyScreen(){
  const mid=state==='resumeReady'
- const back=mid?'CHANGE SELECTION':replaying?'CHANGE LEAD SHIP':'GO BACK TO SHIP DESIGN'
- shadeTitle(mid?'REINFORCEMENTS READY':'SKIRMISH '+(record.length+1)+' READY',mid?'NO PURCHASES DURING BATTLE':replaying?'REPAIRED FLEETS / NO ADDITIONAL INCOME':'FLEET PURCHASES COMMIT WHEN THE SKIRMISH BEGINS.')
+ const back=mid?'CHANGE SELECTION':'GO BACK TO SHIP DESIGN'
+ shadeTitle(mid?'REINFORCEMENTS READY':'SKIRMISH '+(record.length+1)+' READY',mid?'NO PURCHASES DURING BATTLE':'FLEET PURCHASES COMMIT WHEN THE SKIRMISH BEGINS.')
  const begin=()=>{
    if(mid)return resumeBattle()
    fleets.forEach(commit)
@@ -184,22 +182,23 @@ function readyScreen(){
 }
 
 function launch(){
-  replaying=false;camera.z=1;timer=2.5;go('launch')
+  camera={x:0,y:0,z:1};timer=2.5;go('launch')
 }
 
 function finished(){
   for(const k of game.seen[0])seen.add(k)
   const intelCPU=game.intel[1]
   if(game.winner===0&&intelCPU.hull===0&&(intelCPU.far>=15||intelCPU.closing>4&&intelCPU.taken>intelCPU.dealt))seen.add('outranged')
+  ledger.push(game.winner)
   if(game.winner>=0)record.push(game.winner)
   go('results')
 }
 
 function nextOutcome(){
   if(mode==='online')return onlineNext()
+  if(state!=='results')return
   const r=result(record,matchLen)
-  if(game.winner<0)nextRound(true)
-  else if(r.complete)startSelected()
+  if(r.complete)choose(solo)
   else nextRound()
 }
 
@@ -218,7 +217,8 @@ function chooseView(){
  for(const [i,f] of factions.entries()){
    const x=46+i*300,c=f.color,cx=x+144
    panel(x,139,288,302,edge,'#060d1ee8');rect(x+2,139,284,4,c)
-   label(f.name,cx,166,c,4,'center',0,1)
+   const scale=i===0?.62:.79
+   logo(i,cx-(i===0?207:158)*scale,177-32*scale,scale)
    const light=ctx.createRadialGradient(cx,277,4,cx,277,129)
    light.addColorStop(0,c+'25');light.addColorStop(1,c+'00');rect(x+4,200,280,151,light)
    for(let k=0;k<45;k++)rect(x+11+(k*83)%265,208+(k*53)%136,2,2,k%4?edge:dim)
@@ -260,36 +260,41 @@ function passView(){
 
 function resultsView(){
   const {score,winner,offer,complete}=result(record,matchLen),draw=game.winner<0
-  const match=!draw&&winner>=0
-  const title=draw?'MUTUAL DESTRUCTION':match?fullName(winner)+' WINS THE MATCH':fullName(game.winner)+' WINS'
-  const sub=draw?'REPLAY WITH REPAIRED FLEETS AND NO NEW CREDITS':'SKIRMISH '+record.length+' / '+fullName(game.winner)+' / '+teamName(game.winner)+' VICTORY'
+  const match=!draw&&winner>=0&&(offer||complete)
+  const title=draw?'SKIRMISH TIED':match?fullName(winner)+' WINS THE MATCH':fullName(game.winner)+' WINS THE SKIRMISH'
+  const sub=draw?'BOTH FLEETS LOST / NO POINT AWARDED / RETURN TO DESIGN BAY':'SKIRMISH '+record.length+' / '+fullName(game.winner)+' / '+teamName(game.winner)+' VICTORY'
   shadeTitle(title,sub)
   for(let i=0;i<2;i++){
     const x=i?904:376
     logo(faction[i],x-(faction[i]?158:207),207)
     label(fullName(i),x,284,side(i),2);label(String(score[i]),x,311,side(i),12)
-    if(!draw&&!complete)label('NEXT GRANT  +'+income(record,i)+' CR',x,439,white,2)
+    if(!complete)label('NEXT GRANT  +'+income(ledger,i)+' CR',x,439,white,2)
   }
   label('-',640,331,paper,6)
-  for(let k=0;k<matchLen;k++)panel(613-34*(matchLen-1)+68*k,491,54,14,edge,k<record.length?side(record[k]):dark)
-  const text=draw?'REPLAY SKIRMISH':complete?'PLAY AGAIN':offer?'CONTINUE FIGHTING':'NEXT SKIRMISH'
+  for(let k=0;k<matchLen;k++){
+    const x=613-34*(matchLen-1)+68*k,i=record[k]
+    panel(x,491,54,14,edge,i==null?dark:factions[faction[i]].color)
+    if(i!=null&&faction[0]===faction[1])label(pilotName(i),x+27,494,dark)
+  }
+  if(ledger.length>record.length)label('TIES '+(ledger.length-record.length),640,521,dim,2)
+  const text=draw?'NEXT SKIRMISH':complete?'PLAY AGAIN':offer?'CONTINUE FIGHTING':'NEXT SKIRMISH'
   button(text,141,560,578,65,nextOutcome,ice,4)
   button(offer&&!draw?'END MATCH':'MAIN MENU',760,560,380,65,()=>go('home'),paper,3)
   if(match&&!complete)label('THE WINNER IS DECIDED. YOU CAN STILL PLAY THROUGH ROUND '+matchLen+'.',640,648,gold,2)
 }
 
 function controlsView(){
-  shadeTitle('CONTROLS',capture?'PRESS A KEY. ESC CANCELS. TAB, M AND TICK ARE RESERVED. DUPLICATE KEYS SWAP.':'CLICK A KEY TO REBIND IT. SOLO ACCEPTS BOTH LAYOUTS.')
+  shadeTitle('CONTROLS',capture?'PRESS A KEY OR MOUSE BUTTON. ESC CANCELS. DUPLICATES SWAP.':'SELECT A CONTROL THEN PRESS A KEY OR MOUSE BUTTON. SOLO ACCEPTS BOTH LAYOUTS.')
   label('PILOT 1',649,188,ice,2);label('PILOT 2',955,188,orange,2)
-  ;['THRUST','TURN LEFT','TURN RIGHT','WEAPON 1','WEAPON 2','WEAPON 3','WEAPON 4','ABILITY 1','ABILITY 2','JUMP','ABILITY 3'].forEach((t,j)=>{
-    const y=214+j*32
+  ;['THRUST','TURN LEFT','TURN RIGHT','WEAPON 1','WEAPON 2','WEAPON 3','WEAPON 4','ABILITY 1','ABILITY 2','JUMP','ABILITY 3','OMNI REVERSE'].forEach((t,j)=>{
+    const y=209+j*30
     txt(t,193,y+8,paper)
     for(let i=0;i<2;i++){
       const selected=capture&&capture[0]===i&&capture[1]===j
-      button(selected?'PRESS KEY':binding(i,j),524+i*306,y,250,30,()=>capture=[i,j],selected?gold:i?orange:ice)
+      button(selected?'KEY / CLICK':binding(i,j),524+i*306,y,250,28,()=>capture=[i,j],selected?gold:i?orange:ice)
     }
   })
-  if(mode==='sandbox'&&options.free)label('EXTRA WEAPONS  '+extraKeys.slice(0,10).map((_,i)=>binding(0,i+11)).join(' ')+'    EXTRA ABILITIES  '+extraKeys.slice(10).map((_,i)=>binding(0,i+21)).join(' '),640,582,gold,1)
+  if(mode==='sandbox'&&options.free)label('EXTRA WEAPONS  '+extraKeys.slice(0,11).map((_,i)=>binding(0,i+12)).join(' ')+'    EXTRA ABILITIES  '+extraKeys.slice(11).map((_,i)=>binding(0,i+23)).join(' '),640,582,gold,1)
   button('BACK',181,606,240,47,()=>go(lastScreen))
   button('DEFAULT KEYS',494,606,278,47,()=>{capture=null;bindings=clone(defaults);saveKeys()})
   button('SOUND '+(soundOn?'ON':'OFF'),845,606,245,47,mute)
@@ -298,10 +303,10 @@ function controlsView(){
 function guide(){
   shadeTitle('FLIGHT GUIDE','WIN THREE SKIRMISHES. DESTROY EVERY ENEMY SHIP TO WIN ONE.')
   ;[
-  ['01  BUILD','HULL 250 CR / LEVELS 100, 200, 300, 400. ORTUS PAYS 10% MORE FOR ABILITIES.','BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP.'],
+  ['01  BUILD','HULL 250 CR / LEVELS 100, 200, 300, 400. ORTUS TURNS 5% SLOWER.','BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP.'],
   ['02  REFIT','SAVE UNSPENT CREDITS. UNDO DRAFT PURCHASES FOR FREE. BEGIN SKIRMISH LOCKS PURCHASES.','REFITTING LATER RETURNS HALF. ALL SHIPS REPAIR BETWEEN SKIRMISHES.'],
   ['03  FLY','THRUST TO ACCELERATE. RELEASE TO COAST. FACE BACKWARD AND THRUST TO SLOW DOWN.','EDGE ICONS WARN OF PLANET OR MOON. ORANGE FORECASTS IMPACT. RED MEANS 1 S.'],
-  ['04  FIGHT','RED CELLS SHOW ENERGY. GREEN CELLS SHOW HULL STRENGTH.','TURN A FRESH SHIELD SECTOR TOWARD FIRE. FIGHT FOR 3 S AFTER A LOSS.'],
+  ['04  FIGHT','RED CELLS SHOW ENERGY. GREEN CELLS SHOW HULL STRENGTH.','BOTH FLEETS WIPED OUT WITHIN 3 S = TIE. EACH SIDE GETS 1000 CR.'],
   ['05  ESCAPE','WITH A RESERVE, HOLD JUMP FOR 0.4 S. YOU DRIFT UNTIL 5 S TOTAL.','PASSIVE SHIELDS STILL WORK. AN ESCAPED SHIP KEEPS ITS DAMAGE UNTIL NEXT ROUND.']
   ].forEach(([a,b,c],j)=>{txt(a,111,196+j*82,ice);txt(b,147,219+j*82,white);txt(c,147,240+j*82,dim)})
   button('BACK',313,612,288,43,()=>go('home'));button('CONTROLS',674,612,288,43,controls,ice)
@@ -340,6 +345,7 @@ function splash(){
 }
 
 function keyAction(code){
+  redraw=true
   if(state==='bay'&&modal==='name'&&code!=='Tab'&&code!=='Escape'){
     if(code==='Enter')saveName()
     else if(code==='Backspace')inputName=inputName.slice(0,-1)
@@ -350,6 +356,10 @@ function keyAction(code){
   if(mode==='online'&&onlineKey(code))return
   if(code==='KeyM'){mute();return}
   if(code==='Tab'){if(state==='controls')go(lastScreen);else controls();return}
+  if(code==='Enter'||code==='NumpadEnter'){
+    if(state==='results')return nextOutcome()
+    if(state==='resumeReady')return resumeBattle()
+  }
   if(state==='choose'){
     if(code==='Escape')return leaveChoice()
     if(code==='Enter')return startSelected()
@@ -359,6 +369,7 @@ function keyAction(code){
     }
     return
   }
+  if(state==='bay'&&code==='KeyL'&&(!modal||modal==='levels')&&fleets[dock].ships[shipIndex]){modal=modal?'':'levels';return}
   if(state==='bay'&&!modal){
     if(code==='ArrowLeft'||code==='ArrowRight'){tab=(tab+(code==='ArrowLeft'?2:1))%3;pick=lists[tab][0];swapKey=''}
     if(code==='ArrowUp'||code==='ArrowDown'){const a=lists[tab];pick=a[(a.indexOf(pick)+(code==='ArrowUp'?-1:1)+a.length)%a.length]}
@@ -399,20 +410,47 @@ window.onkeydown=e=>{
   unlock();keyAction(e.code)
 }
 window.onkeyup=e=>{keys.delete(e.code);pressed.delete(e.code);logKey(e,0)}
-window.onblur=()=>{keys.clear();pressed.clear();logEvent('focus lost');if(mode!=='online'&&['launch','fight'].includes(state))pause()}
+window.onblur=()=>{keys.clear();pendingKeys.clear();pressed.clear();logEvent('focus lost');if(mode!=='online'&&['launch','fight'].includes(state))pause()}
 
 function pointer(e){
-  const b=cv.getBoundingClientRect()
+  const old=underneath(),b=cv.getBoundingClientRect()
   mx=(e.clientX-b.left)*1280/b.width;my=(e.clientY-b.top)*720/b.height
+  if(underneath()!==old)redraw=true
 }
 const underneath=()=>targets.findLast(t=>mx>=t.x&&mx<t.x+t.w&&my>=t.y&&my<t.y+t.h)
 cv.onpointermove=pointer
-cv.onpointerleave=()=>{mx=-1;my=-1}
+cv.onpointerleave=()=>{mx=-1;my=-1;redraw=true}
+// Mouse events also report a second button pressed while the first is held.
+// Menus keep their normal left-click behavior outside binding capture.
+cv.oncontextmenu=e=>e.preventDefault()
+cv.onauxclick=e=>e.preventDefault()
+cv.onmousedown=e=>{
+  if(e.button<0||e.button>4)return
+  const code='Mouse'+e.button
+  if(capture){
+    e.preventDefault();bind(code);redraw=true;return
+  }
+  pointer(e)
+  if(state!=='fight'||e.button===0&&underneath())return menuClick(e)
+  e.preventDefault();unlock();pressed.add(code);logKey({code,timeStamp:e.timeStamp},1);keys.add(code);pendingKeys.add(code)
+}
+window.onmouseup=e=>{
+  const code='Mouse'+e.button
+  // The side buttons would leave the page.
+  if(e.button>2)e.preventDefault()
+  if(!pressed.delete(code))return
+  keys.delete(code);logKey({code,timeStamp:e.timeStamp},0)
+}
 cv.onpointerdown=e=>{
+  if(e.pointerType==='mouse')return
+  if(e.pointerType==='touch')e.preventDefault()
+  menuClick(e)
+}
+function menuClick(e){
   if(e.button!==0)return
   pointer(e);unlock()
   const selected=underneath()
-  if(selected){targets=[];noiseSound(1200,.046,.06);selected.fn()}
+  if(selected){redraw=true;targets=[];noiseSound(1200,.046,.06);selected.fn()}
 }
 for(const b of document.querySelectorAll('[data-k]')){
   const k='0touch'+b.dataset.k
@@ -429,7 +467,7 @@ function tick(sec){
   if(mode==='online'){if(state==='fight')onlineFight(sec)}
   else if(state==='fight'){
     accum+=sec
-    while(accum>=dt){
+    while(accum>=dt-1e-10){
       const first=readKeys(0),second=solo?null:readKeys(1)
       pendingKeys.clear()
       accum-=dt
@@ -466,11 +504,24 @@ function draw(sec){
   if(direct)shown.drawImage(ctx.canvas,0,0)
 }
 
+// Screens where nothing moves are drawn again only after a change. The design bay, with its slow stars, needs 24 pictures
+// a second. Online, news can change any screen.
+const stillScreens=new Set(['deploy','pass','ready','resumeReady','results','choose','controls'])
+let lastDrawn=-Infinity
+function needsDrawing(time){
+  if(redraw||mode==='online')return true
+  if(state!=='bay')return !stillScreens.has(state)
+  return (!modal||['name','demo'].includes(modal))&&time-lastDrawn>=1000/24-1
+}
 function loop(time){
   const began=performance.now(),gap=time-previous
   if(gap>50)logEvent('slow picture',Math.round(gap))
-  const sec=Math.min(.1,Math.max(0,(time-previous)/1000))
-  previous=time;clock+=sec;tick(sec);draw(sec);measurePicture(gap,began);requestAnimationFrame(loop)
+  // On a slow screen the three seconds after a loss still take three seconds.
+  const most=state==='fight'&&mode!=='online'&&game?.after!=null?3:.1
+  const sec=Math.min(most,Math.max(0,(time-previous)/1000))
+  previous=time;clock+=sec;tick(sec)
+  if(needsDrawing(time)){redraw=false;lastDrawn=time;draw(Math.min(sec,.1))}
+  measurePicture(gap,began);requestAnimationFrame(loop)
 }
 displaySize()
 document.querySelector('#status').remove()

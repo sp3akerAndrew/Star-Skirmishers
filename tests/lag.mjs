@@ -13,7 +13,7 @@ const stub={name:'stub',setup(b){
 const bundle=await build({entryPoints:['spacetimedb/src/sight.ts'],bundle:true,write:false,format:'esm',plugins:[stub]})
 const {snapshotFor}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
 
-const page=process.argv[2]||'Star_Skirmishers_1.11.html'
+const page=process.argv[2]||'Star_Skirmishers_1.13.html'
 const program=readFileSync(page,'utf8').split('<script type=module>')[1].split('</script>')[0]
 const random=seed=>()=>((seed=Math.imul(seed^seed>>>15,seed|1),seed^=seed+Math.imul(seed^seed>>>7,seed|61),(seed^seed>>>14)>>>0)/4294967296)
 

@@ -1,7 +1,7 @@
 import { SenderError, type Infer } from 'spacetimedb/server';
 import { ScheduleAt, Timestamp } from 'spacetimedb';
 import { duel, hidden, restore } from '../../src/combat.mjs';
-import { maxLead } from '../../src/protocol.mjs';
+import { keyCount, maxLead } from '../../src/protocol.mjs';
 import { ensure, EVENTS, KEYS, note, report } from './debug';
 import { fight, seatsOf, type Ctx, type Seat } from './schema';
 import type { Fleet } from './shipyard';
@@ -14,18 +14,19 @@ export type Outcome = -1 | 0 | 1;
 export type Pilot = {
   id: number; team: number; slot: number; cfg: { hp: number; bat: number }; build: { name: string; kills: number; levels: Record<string, number>; w: string[] };
   gear: { id: string; r: number }[]; cool: Record<string, number>; armor: number[]; lit: number[]; shown?: Set<string>;
-  thrust: boolean; approach: boolean; locked: boolean; exited?: boolean; barrierOn?: boolean;
+  thrust: boolean; omni: boolean; approach: boolean; locked: boolean; exited?: boolean; barrierOn?: boolean;
 } & Record<'x' | 'y' | 'vx' | 'vy' | 'angle' | 'hp' | 'energy' | 'steerDir' | 'steerTime' | 'assist' | 'gain' | 'wake' | 'hold' | 'rest'
-  | 'turret' | 'jump' | 'ram' | 'guard' | 'charge' | 'cloak' | 'reveal' | 'shield' | 'spin' | 'silent' | 'burn' | 'rockBump' | 'bump' | 'flash', number>;
-export type Shot = { id: string; owner: number; x: number; y: number; vx: number; vy: number; r: number; age: number; life: number; remaining: number; guide: number; faded?: boolean; full?: boolean };
+  | 'turret' | 'jump' | 'ram' | 'guard' | 'charge' | 'cloak' | 'reveal' | 'shield' | 'spin' | 'silent' | 'burn' | 'rockBump' | 'bump' | 'flash'
+  | 'immune' | 'armed' | 'lockTicks' | 'boostTicks' | 'boost' | 'strafe' | 'drive', number>;
+export type Shot = { id: string; owner: number; x: number; y: number; vx: number; vy: number; r: number; age: number; life: number; remaining: number; guide: number; hp: number; faded?: boolean; full?: boolean; chargeFraction?: number; chase?: boolean };
 export type Body = { type: number; x: number; y: number; vx: number; vy: number; r: number; spin?: number };
-export type Wave = { x: number; y: number; r: number; max: number; v: number; owner: number; visual?: boolean };
+export type Wave = { id?: string; x: number; y: number; r: number; max: number; v: number; owner: number; visual?: boolean };
 export type Line = { owner: number; x: number; y: number; a: number; d: number; left: number; width?: number; color?: string; spread?: number };
 export type Game = {
   time: number; theme: number; sky: number; after: number | null; done: boolean; winner: Outcome; need: number[];
   losses: { team: number; id: number; at: number }[];
   teams: (Pilot | null)[][]; ships: Pilot[]; bodies: Body[]; shots: Shot[]; waves: Wave[]; lines: Line[];
-  events: { kind: string; x: number; y: number; t: number; ship: Pilot | null }[];
+  events: { kind: string; x: number; y: number; t: number; ship: Pilot | null; item?: string | null; chargeFraction?: number }[];
   step(inputs: boolean[][]): void;
   replace(side: number, slot: number): boolean;
   reserves(side: number): Pilot[];
@@ -42,8 +43,7 @@ const MAX_STEPS_PER_TICK = 60;
 // Late keys: hold the last ones for 250 ms, then release them.
 const HOLD_STEPS = 30;
 const MAX_BATCH = 60, MAX_LEAD = maxLead + 60, MAX_QUEUED = 240;
-// Thrust, two turns, four weapons, two abilities, jump and the third ability.
-export const KEY_COUNT = 11;
+export const KEY_COUNT = keyCount;
 
 /**
  * Fights in progress, kept in module memory because saving on every tick is too slow. This is only a
@@ -127,8 +127,8 @@ function show(ctx: Ctx, f: Fight, game: Game, events: SeenEvent[][] = [[], []], 
       player: s.player, matchId: f.matchId, step: f.step, at: ctx.timestamp, startsAt: f.clockAt,
       ...snapshotFor(game, s.side, need, s.side ? f.keys1 : f.keys0, events[s.side]!),
     };
-    if (write === 'insert') ctx.db.snapshot.insert(row);
-    else ctx.db.snapshot.player.update(row);
+    if (write === 'insert') ctx.db.sighting.insert(row);
+    else ctx.db.sighting.player.update(row);
   }
 }
 
@@ -163,7 +163,7 @@ export function endFight(ctx: Ctx, matchId: bigint) {
   ctx.db.simState.matchId.delete(matchId);
   ctx.db.fightTimer.matchId.delete(matchId);
   ctx.db.pilotInput.matchId.delete(matchId);
-  ctx.db.snapshot.matchId.delete(matchId);
+  ctx.db.sighting.matchId.delete(matchId);
   ctx.db.destroyed.matchId.delete(matchId);
 }
 
@@ -226,8 +226,8 @@ export function tickFight(ctx: Ctx, matchId: bigint): Outcome | undefined {
 function seenEvent(game: Game, side: number, e: Game['events'][number]): SeenEvent {
   const foe = game.ships[1 - side]!;
   // The sound still plays, but a cloaked ship's own effects must not give its position away.
-  const secret = hidden(foe) && (e.ship === foe || (e.kind === 'shield' && e.t === foe.team));
-  return { kind: e.kind, side: e.ship?.team ?? e.t, own: !!e.ship, jumping: (e.ship?.jump ?? 0) > 1, place: secret ? undefined : { x: e.x, y: e.y } };
+  const secret = hidden(foe) && (e.ship === foe || (['shield', 'barrier'].includes(e.kind) && e.t === foe.team));
+  return { kind: e.kind, item: e.item ?? '', charge: e.chargeFraction, side: e.ship?.team ?? e.t, own: !!e.ship, jumping: (e.ship?.jump ?? 0) > 1, place: secret ? undefined : { x: e.x, y: e.y } };
 }
 
 function recordKills(ctx: Ctx, matchId: bigint, game: Game) {

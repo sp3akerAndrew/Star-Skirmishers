@@ -62,7 +62,7 @@ const begin = (a = [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')], b = a) => {
   call(ann, server.submitFleet, { edits: a, lead: 0 });
   call(bob, server.submitFleet, { edits: b, lead: 0 });
 };
-const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.snapshot, test.db.destroyed, test.db.fightTimer] as any[];
+const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.sighting, test.db.destroyed, test.db.fightTimer] as any[];
 
 beforeEach(() => {
   test = createModuleTestHarness(spacetimedb, server) as any;
@@ -104,8 +104,7 @@ it('plays whole fights exactly like the local game, even when module memory is l
   }
   expect(local.done).toBe(true);
   expect(replaced).toBeGreaterThan(0);
-  expect(local.winner).toBeGreaterThanOrEqual(0);
-  expect([...view(ann, server.myMatch).history]).toEqual([local.winner]);
+  expect([...view(ann, server.myMatch).history]).toEqual([local.winner < 0 ? 2 : local.winner]);
   expect(pilots.map(p => fleet(p).ships.map(s => s?.kills))).toEqual(local.teams.map(f => f.map(s => s?.build.kills)));
   for (const table of fightTables()) expect(table.count()).toBe(0n);
 }, 60_000);
@@ -141,7 +140,7 @@ it('uses keys at their step, holds late ones for 250 ms and refuses bad ones', (
   send(ann, 0, [THRUST]);
   steps(4);
   expect(sight(ann).me.keys).toBe(6);
-  expect(() => send(ann, fight().step, [1 << 11])).toThrow('NO SUCH KEY');
+  expect(() => send(ann, fight().step, [1 << KEY_COUNT])).toThrow('NO SUCH KEY');
   expect(() => send(ann, fight().step, [])).toThrow('OUT OF RANGE');
   expect(() => send(ann, fight().step, Array(61).fill(0))).toThrow('OUT OF RANGE');
   expect(() => send(ann, fight().step + 241, [0])).toThrow('OUT OF RANGE');
@@ -244,7 +243,7 @@ it('stops for replacements until every player who needs one has chosen', () => {
   expect(sight(ann).reserves.map((s: any) => s.slot)).toEqual([0]);
 });
 
-it('replays the skirmish after mutual destruction', () => {
+it('ends a skirmish in a tie after mutual destruction', () => {
   begin(ship(0, 0, 'w1'));
   rig(save => { for (const team of save.teams) team[0].hp = 0; });
   steps(4);
@@ -253,8 +252,8 @@ it('replays the skirmish after mutual destruction', () => {
   expect(phase()).toBe('fight');
   steps(4);
   send(ann, 360, [THRUST]);
-  expect(phase()).toBe('design');
-  expect(view(ann, server.myMatch).replaying).toBe(true);
+  expect(phase()).toBe('results');
+  expect([...view(ann, server.myMatch).history]).toEqual([2]);
   expect(fleet(ann).ships[0]!.kills).toBe(1);
   for (const table of fightTables()) expect(table.count()).toBe(0n);
 });

@@ -1,28 +1,27 @@
 import {frame,PI,TAU,diff,dist,clamp,hidden,W,H,zone,forecast} from './combat.mjs'
-
 export function autopilot(game,i,skill=1){
   const s=game.ships[i],t=game.ships[i?0:1],delay=[.5,.275,.15][skill]
   if(!s||s.hp<=0||s.dummy||s.exited)return []
   if(!s.brain)s.brain={next:game.time+delay,action:[],lastHp:s.hp}
   const mem=s.brain
-  if(game.time+1e-7<mem.next){if(game.time>=mem.turnEnd)mem.action[1]=mem.action[2]=false;return mem.action}
+  // A flicker is a rendering hint only. Never sample a concealed pilot's
+  // coordinates, velocity or heading, even on a hard CPU observation tick.
+  const blind=t.hp<=0||t.exited||hidden(t)
+  if(mem.blind!==undefined&&mem.blind!==blind)mem.next=game.time
+  mem.blind=blind
+  if(game.time+1e-7<mem.next){if(!mem.strafing&&game.time>=mem.turnEnd)mem.action[1]=mem.action[2]=false;return mem.action}
   mem.next=game.time+delay
-  const visibleFlash=skill&&hidden(t)&&t.build.levels.a1<4&&Math.sin(game.time*12)>-.4
-  const blind=t.hp<=0||t.exited||hidden(t)&&!visibleFlash
-  // Between observations extrapolate briefly, then widen the search.
-  if(!blind){
-    const error=visibleFlash?(skill===2?14:36):0
-    mem.track={x:t.x+error*Math.sin(game.time*7),y:t.y+error*Math.cos(game.time*7),vx:t.vx,vy:t.vy,at:game.time}
-  }
+  if(!blind)mem.track={x:t.x,y:t.y,vx:t.vx,vy:t.vy,at:game.time}
+  if(blind&&mem.track&&game.time-mem.track.at>1.5)mem.track=null
   const k=mem.track,age=k?Math.min(game.time-k.at,2):0
   const rel=k?frame(s,{x:k.x+k.vx*age,y:k.y+k.vy*age}):{a:s.angle,d:Infinity}
   const gun=s.gear.find(g=>g.v>0&&g.id[0]==='w'&&g.id!=='w12')
   const lead=gun?Math.min(1.4,rel.d/gun.v):0,inherit=gun?.inherit||0
   let target=blind?rel.a+Math.sin(game.time)*(.25+age*.6):Math.atan2(rel.y+(t.vy-s.vy*inherit)*lead,rel.x+(t.vx-s.vx*inherit)*lead)
   target+=Math.sin(game.time*4.3+i*8)*[.14,.06,.018][skill]
-  let aim=target,gas=rel.d>335,evade=false
+  let aim=target,gas=blind?!!k&&rel.d>335:rel.d>335,evade=false
   let route=null
-  if(skill&&!blind&&rel.d>470){
+  if(skill&&!blind&&rel.d>470&&!(mem.until>game.time)){
     route=interceptRoute(s,t,game.bodies,gun?.r||310)
     if(route&&Math.abs(diff(route.a-aim,TAU))>.18&&rel.d>(gun?.r||310)){
       aim=route.a;gas=true
@@ -57,8 +56,27 @@ export function autopilot(game,i,skill=1){
   const hostile=game.shots.filter(p=>i?p.owner===0:p.owner>0)
   const rear=hostile.some(p=>p.id==='w12'&&frame(s,p).d<810)
   if(rear)mem.rearUntil=game.time+3
-  const running=!blind&&rel.d>250&&Math.cos(t.angle-rel.a)>.48&&t.vx*Math.cos(rel.a)+t.vy*Math.sin(rel.a)>80
-  mem.chase=running&&mem.rearUntil>game.time?(mem.chase||0)+delay:Math.max(0,(mem.chase||0)-delay)
+  const away=blind?0:(t.vx*rel.x+t.vy*rel.y)/(rel.d||1)
+  const running=!blind&&rel.d>200&&away>50
+  const reach=Math.max(80,...s.gear.filter(q=>q.id[0]==='w'&&!['w9','w12'].includes(q.id)).map(q=>q.r))
+  // Measure useful progress even inside nominal range, including broadside
+  // drifting, torpedo kiting, and missed salvos from long-range weapons.
+  const chaseable=!blind&&rel.d>Math.min(335,Math.max(155,reach*.55))&&!(mem.until>game.time)
+  if(!chaseable||!mem.sample||mem.sample.hp-t.hp>=3){
+    mem.sample=chaseable?{at:game.time,d:rel.d,hp:t.hp}:null
+    if(blind)mem.chase=0
+  }else{
+    const elapsed=game.time-mem.sample.at
+    const gain=mem.sample.d-rel.d
+    const retreat=running&&away>dist(s.vx,s.vy)*.83
+    const timeout=running&&mem.rearUntil>game.time?[2.5,1.25,.8][skill]:(retreat?[3.6,2.25,1.65]:[5,3.25,2.55])[skill]
+    if(elapsed>=timeout){
+      if(gain<Math.max(60,elapsed*32)&&mem.sample.hp-t.hp<3){
+        mem.chase=5;mem.futile=true
+      }
+      mem.sample=null
+    }
+  }
   if(skill&&game.bodies.length){
     const danger=forecast(s,game.bodies)
     if(danger&&danger.time<1.7){
@@ -67,15 +85,26 @@ export function autopilot(game,i,skill=1){
       gas=true;aim=b.a-sign*2.26;evade=true
     }
   }
-  if(!evade&&mem.chase>[3,1.1,.6][skill]&&!(mem.until>game.time)){
-    mem.until=game.time+4.1;mem.chase=0;mem.side=Math.sin(game.time)>0?1:-1
+  if(!blind&&!evade&&mem.chase>[3,1.1,.6][skill]&&!(mem.until>game.time)){
+    mem.until=game.time+5.4;mem.chase=0;mem.side=Math.sin(game.time)>0?1:-1
+    if(mem.futile){mem.side=Math.sign(Math.cos(rel.a)*t.vy-Math.sin(rel.a)*t.vx)||mem.side;mem.futile=false}
   }
   s.tactic=evade?'clear':'intercept'
-  if(!evade&&mem.until>game.time){
+  if(!evade&&mem.until>game.time&&!blind){
     const rem=mem.until-game.time
-    if(rem>2.8){aim=rel.a+mem.side*1.94;gas=true;s.tactic='break'}
-    else if(rem>1.4){aim=target;gas=false;s.tactic='wait'}
-    else if(!blind){aim=Math.atan2(rel.y+t.vy*2,rel.x+t.vx*2)+mem.side*.51;gas=true;s.tactic='flank'}
+    if(rel.d<Math.min(220,reach*.57)){
+      mem.until=0;aim=target;gas=false
+    }else if(rem>3.35){
+      // Shed tail-chase velocity before trying for a crossing intercept.
+      aim=dist(s.vx,s.vy)>55?Math.atan2(-s.vy,-s.vx)+mem.side*.32:rel.a+mem.side*1.65
+      gas=true;s.tactic='break'
+    }else if(rem>2.05){aim=target;gas=false;s.tactic='wait'}
+    else{
+      const cut=interceptRoute(s,t,game.bodies,reach)
+      aim=cut?cut.a:Math.atan2(rel.y+t.vy*2,rel.x+t.vx*2)
+      if(Math.abs(diff(aim-rel.a,TAU))<.3)aim+=mem.side*.85
+      gas=true;s.tactic='flank'
+    }
   }else if(!evade&&skill&&rel.d>600&&!blind&&running&&!route){
     aim=Math.atan2(rel.y+t.vy*1.45,rel.x+t.vx*1.45)
   }
@@ -91,7 +120,7 @@ export function autopilot(game,i,skill=1){
   }
   if(game.opts.behavior===1){aim=rel.a+2.2+.45*Math.sin(game.time);gas=true}
   if(game.opts.behavior===2&&!evade){aim=target;gas=true}
-  if(s.id===1&&skill&&!blind&&!evade){
+  if(s.id===1&&skill&&!blind&&!evade&&s.tactic==='intercept'){
     const inArc=zone(s,rel.a)
     const best=s.armor.indexOf(Math.max(...s.armor))
     const inbound=hostile.find(p=>frame(s,p).d<205&&p.dmg>=12)
@@ -127,10 +156,10 @@ export function autopilot(game,i,skill=1){
       case 'w6':fire=d<q.r;break
       case 'w7':case 'w8':case 'w15':fire=d<q.r+12&&off<.33;break
       case 'w9':fire=(d<310||blind)&&s.energy>38;break
-      case 'w10':fire=s.charge?s.charge<1||!aligned&&d<q.r+80:d<650;break
+      case 'w10':fire=s.charge?s.charge<1||!aligned||d>q.r+25:!blind&&d<q.r+350;break
       case 'w11':fire=d<q.r&&off<1;break
       case 'w12':fire=d<q.r&&Math.abs(diff(s.angle-rel.a,TAU))>2.7;break
-      case 'a16':fire=inbound.some(p=>frame(s,p).d<=q.r)||d<q.r&&s.energy>44;break
+      case 'a16':fire=inbound.some(p=>p.id!=='a8'&&frame(s,p).d<=q.r)||d<q.r&&s.energy>44;break
       case 'a11':fire=danger;break
       case 'a1':fire=!s.cloak&&d>335&&s.energy>65;break
       case 'a3':{
@@ -138,14 +167,33 @@ export function autopilot(game,i,skill=1){
         fire=!blind&&d<q.r&&d>120&&s.energy>reserve+q.drain*delay+5&&(d<900||running||s.id===1||game.time%3<1)
         break
       }
-      case 'a8':fire=!blind&&d<q.r&&off<.16;break
-      case 'a7':fire=d<q.r*.87||inbound.length>=3;break
+      case 'a12':
+        fire=!blind&&!s.last[q.key]&&s.hp<.2*s.cfg.hp&&d<q.r*.88&&game.reserves(i).length>0&&!t.shield
+        break
+      case 'a13':
+        fire=!!skill&&!blind&&!evade&&s.tactic==='intercept'&&d<reach*.83&&off<.14&&s.energy>20
+        if(fire){
+          input[0]=false;input[11]=d<125
+          input[1]=!input[11]&&Math.sin(game.time*1.7)>0
+          input[2]=!input[11]&&!input[1]
+        }
+        break
+      case 'a14':
+        fire=!blind&&!s.lockTicks&&!s.boostTicks&&s.energy<20&&d>790&&!danger
+        break
+      case 'a8':fire=!blind&&!t.immune&&d<q.r&&off<.16;break
+      case 'a7':fire=!blind&&d<q.r*.87||inbound.length>=3||hostile.some(p=>p.id==='a8'&&frame(s,p).d<220);break
     }
+    if(blind&&q.id[0]==='w'&&q.id!=='w9')fire=q.id==='w10'&&s.charge>0
+    if(blind&&q.id==='a16')fire=inbound.some(p=>p.id!=='a8'&&frame(s,p).d<=q.r)
     if((q.id==='w4'||q.id==='a1')&&s.last[q.key])fire=false
+    if(q.id==='w17'&&!s.cool.w17&&s.energy<q.e)mem.saveForShell=true
+    if(q.id==='w17'&&s.energy>=q.e)mem.saveForShell=false
     if(s.energy<8)mem.recover=true
     if(s.energy>35)mem.recover=false
-    input[q.key]=fire&&(!mem.recover||s.charge>0||q.id==='a11')
+    input[q.key]=fire&&!(s.spin&&q.id[0]==='a')&&(!mem.saveForShell||q.id==='w17'||danger)&&(!mem.recover||s.charge>0||['a11','a12','a14'].includes(q.id))
   }
+  mem.strafing=s.gear.some(q=>q.id==='a13'&&input[q.key])
   mem.action=input
   return input
 }

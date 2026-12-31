@@ -1,10 +1,10 @@
-# Star Skirmishers 1.11
+# Star Skirmishers 1.13
 
 A local space duel for one pilot against a CPU or two pilots sharing a keyboard. Build a fleet, choose the lead ship privately and fight up to five standard skirmishes. The first faction selection screen allows both sides to choose the same faction.
 
 ## Play
 
-Open **Star_Skirmishers_1.11.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
+Open **Star_Skirmishers_1.13.html** in a modern desktop browser. The standalone file includes the game code, art and sounds. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 
@@ -14,8 +14,9 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 | Weapons in installed order | F, G, H, T | Numpad 4, 5, 6, 8 |
 | Abilities in installed order | V, B, C | Numpad 1, 2, 3 |
 | Jump with a reserve | 1 | Numpad minus |
+| Reverse, with omni thrusters only | S | Down |
 
-- Tap Tab to view or change bindings. Solo accepts either keyboard layout. Touch buttons cover the standard solo slots. A keyboard is recommended for local duels and extra Sandbox slots.
+- Tap Tab to view or change bindings. Mouse buttons can be bound too. Solo accepts either keyboard layout. Touch buttons cover the standard solo slots. A keyboard is recommended for local duels and extra Sandbox slots.
 - In the bay use arrows to browse, Enter to buy and Minus to sell. Select two equipped items of the same kind to swap their keys. Reopening a draft before Begin preserves its undo history.
 - Hold Jump for 0.4 seconds to commit. The total escape takes five seconds. Turn opposite your drift and thrust to brake.
 - A yellow edge icon marks a nearby offscreen planet or moon. Orange warns of a projected collision within 2.5 seconds. Red means one second or less. The marker points toward the hazard. Look for the pilot label in local play.
@@ -24,7 +25,7 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 
 ## Source
 
-`shell.html` supplies the canvas and touch controls. `build.mjs` inlines the PNG files in `art`, the modules in `src` and the online connection into one HTML file. Unused sprite indices are reserved to keep the 1.1 identifiers stable.
+`shell.html` supplies the canvas and touch controls. `build.mjs` inlines the PNG files in `art`, the sounds in `sound`, the modules in `src` and the online connection into one HTML file. Unused sprite indices are reserved to keep the 1.1 identifiers stable.
 
 | Module | Responsibility |
 | --- | --- |
@@ -57,6 +58,8 @@ The text files under `tests` are recorded simulations. Sides use zero-based indi
 ## Drawing
 
 The canvas asks Chrome to show it without waiting for the rest of the page (`desynchronized` in `src/draw.mjs`), which shortens the time from a key press to its picture. Such a canvas can show half drawn pictures, so each picture is made on a hidden canvas and copied over in one step. Browsers without this setting draw directly, as before.
+
+Menus in which nothing moves are drawn again only after a change (`needsDrawing` in `src/app.mjs`), and the design bay 24 times a second.
 
 ## Online play (in development)
 
@@ -125,4 +128,4 @@ The browser and the server must have the same rules. `node build.mjs` writes a v
 
 If a fight falls more than half a second behind, the server writes `FIGHT STALLED` to its log. `spacetime logs star-skirmishers --server maincloud` shows it.
 
-After changing the module's tables, views or reducers, run `npm run bindings`. Test the module with `npm run check` and `npm test` in `spacetimedb/`.
+After changing the module's tables, views or reducers, run `npm run bindings`. SpacetimeDB cannot change the nested types of what a player sees (`sight.ts`) in place. Give the table `sighting` a new name when they change, as was done for 1.13. Its rows only last as long as a fight. Test the module with `npm run check` and `npm test` in `spacetimedb/`.

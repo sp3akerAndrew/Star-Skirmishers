@@ -31,7 +31,7 @@ export function connect({uri,database,token,onToken,onStatus,onChange}){
   return {
     match(){
       const m=first(db.myMatch)
-      return m&&{code:m.code,phase:lower(m.phase.tag),history:[...m.history],replaying:m.replaying,winner:m.winner,ending:m.ending&&lower(m.ending.tag)}
+      return m&&{code:m.code,phase:lower(m.phase.tag),history:[...m.history],winner:m.winner,ending:m.ending&&lower(m.ending.tag)}
     },
     seats:()=>[...db.mySeats.iter()].map(s=>({side:s.side,me:s.me,name:s.name,faction:s.faction,ready:s.ready,away:!!s.awayUntil})),
     fleet(){const f=first(db.myFleet);return f&&{base:JSON.parse(f.base),draft:JSON.parse(f.draft),lead:f.lead}},
