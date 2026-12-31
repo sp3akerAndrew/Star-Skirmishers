@@ -1,7 +1,9 @@
 import {db,hulls,spec} from './catalog.mjs'
 import {stats} from './fleet.mjs'
 // World coordinates, times in seconds. No DOM or wall clock in the simulation.
-export const PI=Math.PI, TAU=2*PI, W=3000,H=1930,dt=1/120
+// Reduce the prior arena area by 15%, preserving aspect ratio and gameplay units.
+const mapScale=Math.sqrt(1.33*.85)
+export const PI=Math.PI, TAU=2*PI, W=3000*mapScale,H=1930*mapScale,dt=1/120
 export const wrap=(a,n)=>a-n*Math.floor(a/n)
 export const diff=(a,n)=>wrap(a+n/2,n)-n/2
 export const clamp=(x,min,max)=>Math.max(min,Math.min(max,x))
@@ -9,6 +11,13 @@ export const dist=(x,y)=>Math.hypot(x,y)
 export const frame=(a,b)=>{const x=diff(b.x-a.x,W),y=diff(b.y-a.y,H);return {x,y,d:dist(x,y),a:Math.atan2(y,x)}}
 export const arena={rocks:8,spacing:1000,rockClearance:230}
 
+// Only the attacker's travel into the target unlocks the old high-speed damage.
+// Opponents flying into a stationary ram cannot turn a jab into a full strike.
+export function ramDamage(q,approach,closing=approach){
+ const floor=q.l>=3?3:2,hard=q.d+Math.max(0,closing)*(q.l>=4?.14:.09)
+ const u=clamp(approach/200,0,1)
+ return floor+(hard-floor)*u*u*(3-2*u)
+}
 export function local(s,x,y){
   const co=Math.cos(s.angle),si=Math.sin(s.angle)
   return {x:y*co-x*si,y:-x*co-y*si}
@@ -47,10 +56,10 @@ function steer(s,direction){
 
 export function pilot(b,team,slot=0){
   const cfg=stats(b),id=b.id
-  const gear=[...b.w.map((k,i)=>({...spec(k,b.levels[k],cfg.base),key:i<4?i+3:i+7})),...b.a.map((k,i)=>({...spec(k,b.levels[k],cfg.base),key:i<2?i+7:i===2?10:i+18}))]
+  const gear=[...b.w.map((k,i)=>({...spec(k,b.levels[k],cfg.base),key:i<4?i+3:i+8})),...b.a.map((k,i)=>({...spec(k,b.levels[k],cfg.base),key:i<2?i+7:i===2?10:i+20}))]
   return {hold:0,rest:0,turret:0,cfg,id,team,slot,gear,build:b,armor:Array(cfg.sectors).fill(cfg.shield),lit:Array(cfg.sectors).fill(0),hp:cfg.hp,energy:cfg.bat,
     x:0,y:0,vx:0,vy:0,angle:0,steerDir:0,steerTime:0,rockBump:0,approach:false,locked:false,assist:0,gain:0,wake:0,thrust:false,bump:0,flash:0,
-    cool:{},last:[],jump:0,ram:0,guard:0,charge:0,contact:0,cloak:0,reveal:0,shield:0,spin:0,silent:0,immune:0,burn:0,hot:false}
+    armed:0,scuttled:false,omni:false,strafe:0,drive:0,lockTicks:0,boostTicks:0,boost:0,cool:{},last:[],jump:0,ram:0,guard:0,charge:0,contact:0,cloak:0,reveal:0,shield:0,spin:0,silent:0,immune:0,burn:0,hot:false}
 }
 
 function move(o){
@@ -139,11 +148,30 @@ function carry(s,step=dt){
   s.assist-=h
 }
 
-export function duel(fleets,open,seed,opts={}){
+// A fusion bolt burns through these.
+const lightRounds=new Set(['w14','w7','w6','shard'])
+// Mine capacity is shared by a pilot's hulls. Existing fields survive a swap.
+export function activeMines(shots,team){
+  return shots.filter(p=>p.id==='w9'&&p.owner===team&&!p.dead)
+}
+
+// Saves are text. JSON alone would turn Infinity into null and -0 into 0.
+const packValue=(k,v)=>v===Infinity?'Infinity':Object.is(v,-0)?'-0':v
+const unpackValue=(k,v)=>v==='Infinity'?Infinity:v==='-0'?-0:v
+// Rebuilt from the fleets, or owned by the CPU pilot or the display, so never saved.
+const derived=new Set(['cfg','gear','build','brain','tactic','warning','id','team','slot'])
+// Pass the fleets as they stood when the duel began, with the text from game.save().
+export function restore(fleets,text){
+  const saved=JSON.parse(text,unpackValue)
+  return duel(fleets,saved.open,saved.start,saved.opts,saved)
+}
+
+export function duel(fleets,open,seed,opts={},saved=null){
+  const start=seed,lead=[...open]
   let rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const teams=fleets.map((f,i)=>f.ships.map((b,j)=>b&&pilot(b,i,j)))
   const ships=teams.map((f,i)=>f[open[i]]),planet={x:W/2,y:H/2,r:74,vx:0,vy:0,g:1210000,type:6}
-  const orbital=opts.planet!==false&&(opts.moon??(rnd()<.25)),spin=(rnd()>.5?1:-1)*.27
+  let orbital=opts.planet!==false&&(opts.moon??(rnd()<.25)),spin=(rnd()>.5?1:-1)*.27
   // Rejection sample on the torus. Limit disparities in access to the gravity well.
   const spot=()=>({x:rnd()*W,y:rnd()*H})
   const clear=p=>opts.planet===false||frame(planet,p).d>=500&&frame(planet,p).d<1320
@@ -152,13 +180,13 @@ export function duel(fleets,open,seed,opts={}){
     let p,n=0
     do{
       p=spot();n++
-    }while(!clear(p)||i===1&&(frame(ships[0],p).d<1000||frame(ships[0],p).d>1400||
+    }while(n<1800&&(!clear(p)||i===1&&(frame(ships[0],p).d<1000||frame(ships[0],p).d>1400||
       Math.abs(frame(planet,p).d-frame(planet,ships[0]).d)>210&&n<600)||
-      i>1&&(frame(ships[0],p).d<450||ships.slice(1,i).some(t=>frame(t,p).d<(n<500?160:80))))
+      i>1&&(frame(ships[0],p).d<450||ships.slice(1,i).some(t=>frame(t,p).d<(n<500?160:80)))))
     Object.assign(s,p,{angle:rnd()*TAU,vx:32*Math.cos(a),vy:32*Math.sin(a)})
   }
   const moon={x:0,y:0,vx:0,vy:0,r:22,g:105000,type:7}
-  const moonAngle=rnd()*TAU;moon.spin=spin
+  let moonAngle=rnd()*TAU;moon.spin=spin
   function orbit(time){
     const a=moonAngle+time*spin
     moon.x=planet.x+Math.cos(a)*188;moon.y=planet.y+Math.sin(a)*188
@@ -166,7 +194,7 @@ export function duel(fleets,open,seed,opts={}){
   }
   const bodies=opts.planet===false?[]:[planet]
   if(orbital){orbit(0);bodies.push(moon)}
-  for(let i=0;i<(opts.rocks??arena.rocks);){
+  for(let i=0,tries=0;i<(opts.rocks??arena.rocks)&&tries++<5000;){
     const x=rnd()*W,y=rnd()*H,r=7+rnd()*10
     const size=r<10?0:r<14?1:2
     const rock={x,y,r,type:7+size,hp:[12,24,48][size],g:0,vx:rnd()*36-18,vy:rnd()*36-18}
@@ -189,7 +217,12 @@ export function duel(fleets,open,seed,opts={}){
     }
     return target
   }
-  function effect(kind,s,t=0){events.push({kind,x:s.x,y:s.y,t,ship:s.cfg?s:null})}
+  function effect(kind,s,t=0,item=s.cfg?null:s.id,chargeFraction=s.chargeFraction){
+    events.push({kind,x:s.x,y:s.y,t,item,chargeFraction,ship:s.cfg?s:null})
+  }
+  function cue(s,item,kind='fire'){
+    effect(kind,s,s.team,item)
+  }
   function reserves(i){return teams[i].filter(s=>s&&s.hp>0&&s!==ships[i])}
   function replace(i,slot){
     const s=teams[i][slot]
@@ -207,12 +240,16 @@ export function duel(fleets,open,seed,opts={}){
     game.need=game.need.filter(k=>k!==i)
     return true
   }
-  function hit(s,p,amount,continuous=false,pierce=false){
+  function hit(s,p,amount,continuous=false,pierce=false,item=p.cfg?null:p.id){
     if((p.owner??p.team)!=null&&!hostile(p.owner??p.team,s.team))return
     const k=zone(s,frame(s,p).a)
     if(s.ghost||s.hp<=0||s.exited)return
     s.reveal=.36
-    if(s.shield){s.lit[k]=.15;return}
+    if(s.shield){
+      s.lit[k]=.15;s.blockFlash=.18
+      if(!continuous||!s.hiss){effect('barrier',s,s.team);s.hiss=.15}
+      return
+    }
     if(s.guard>0)amount*=.25
     const protectedHit=!pierce&&s.armor[k]>0
     if(protectedHit){
@@ -220,7 +257,7 @@ export function duel(fleets,open,seed,opts={}){
       s.armor[k]=Math.max(0,s.armor[k]-(continuous?absorbed/10:1))
       if(s.armor[k]<1e-7)s.armor[k]=0
       amount-=absorbed*.5
-      s.lit[k]=.25
+      s.lit[k]=.25;s.blockFlash=.19;if(!s.armor[k])s.breakFlash=.32
     }else s.flash=.085
     if(!s.invincible){
       s.hp-=amount
@@ -232,7 +269,7 @@ export function duel(fleets,open,seed,opts={}){
       }
     }
     if(!continuous||s.hiss<=0||!s.hiss){
-      effect(protectedHit?(s.armor[k]?'shield':'crack'):'hit',continuous?s:p,s.team);s.hiss=.15
+      effect(protectedHit?(s.armor[k]?'shield':'crack'):'hit',continuous?s:p,s.team,item);s.hiss=.15
     }
   }
   function rockHit(o,dmg){
@@ -241,7 +278,7 @@ export function duel(fleets,open,seed,opts={}){
     if(o.hp<=0){bodies.splice(bodies.indexOf(o),1);effect('shatter',o)}
   }
   function trace(s,a,d,color,width=1){
-    lines.push({x:s.x,y:s.y,a,d,color,width,left:.075})
+    lines.push({x:s.x,y:s.y,a,d,color,width,left:.075,owner:s.team})
   }
   function spawn(s,q,a=s.angle,offset=0,extra={}){
     const co=Math.cos(a),si=Math.sin(a),m=(a===s.angle?s.cfg?.h/2:undefined)||23
@@ -252,7 +289,7 @@ export function duel(fleets,open,seed,opts={}){
   }
   function burst(p){
     if(p.dead)return
-    p.dead=true;effect('boom',p)
+    p.dead=true;effect(p.contact?'blast':'detonate',p)
     const sub=p.split,n=sub?3:p.l>=3?12:8
     for(let i=0;i<n;i++){
       const a=sub?Math.atan2(p.vy,p.vx)+(i-1)*.38:TAU*i/n
@@ -263,39 +300,93 @@ export function duel(fleets,open,seed,opts={}){
   }
   function explode(p){
     if(p.dead)return
-    p.dead=true;effect('boom',p)
+    p.dead=true
     const rad=p.l>=2?110:80
     waves.push({x:p.x,y:p.y,r:0,max:rad,v:520,visual:true,owner:p.owner})
-    for(const t of ships)if(hostile(p.owner,t.team)&&t.hp>0&&!t.exited&&frame(p,t).d<rad)hit(t,p,p.dmg)
+    let connected=false
+    for(const t of ships)if(hostile(p.owner,t.team)&&t.hp>0&&!t.exited&&frame(p,t).d<rad){
+      connected=true;hit(t,p,p.dmg)
+    }
+    effect(connected?'blast':'detonate',p)
   }
-  function destroy(p){if(p.id==='w9')explode(p);else {p.dead=true;effect('spark',p)}}
+  function destroy(p,contact=false){
+    if(p.dead)return
+    if(p.id==='w9')return explode(p)
+    if(p.id==='w4'||p.split){p.contact=contact;return burst(p)}
+    p.dead=true
+    if(['w1','w12','w2','w10','w11','w17'].includes(p.id))effect(contact?'blast':'detonate',p)
+    else if(!contact)effect('spark',p)
+  }
   function pay(s,n){if(s.energy+1e-7<n)return false;s.energy=Math.max(0,s.energy-n);return true}
+  function selfDestruct(s,q){
+    s.hp=0;s.scuttled=true;s.cloak=s.shield=s.guard=s.charge=s.ram=0
+    s.armed=3
+    effect('scuttle',s,s.team,q.id)
+    // Resolve against both ships' shields before movement. The fire front
+    // is visual only, so a pilot cannot take a second hit while escaping.
+    waves.push({id:q.id,x:s.x,y:s.y,r:0,max:q.r,v:q.r/.56,visual:true,owner:s.team})
+    for(const t of ships)if(t.hp>0&&!t.exited&&hostile(s.team,t.team)&&frame(s,t).d<=q.r)hit(t,s,q.d,false,false,q.id)
+  }
   function tickPilot(s,input){
-    s.shield=0;s.hot=false
-    for(const k of ['rockBump','flash','bump','guard','ram','spin','silent','immune','burn','reveal','hiss'])s[k]=Math.max(0,(s[k]||0)-dt)
+    s.shield=0;s.hot=false;s.drive=s.strafe=0;s.omni=false
+    if(s.lockTicks>0){
+      s.energy=0
+      if(--s.lockTicks===0){
+        const q=s.gear.find(q=>q.id==='a14')
+        s.boostTicks=120*q.duration;s.boost=q.bonus;effect('charged',s)
+      }
+    }else if(s.boostTicks>0&&--s.boostTicks===0)s.boost=0
+    const wasSpinning=s.spin
+    for(const k of ['blockFlash','breakFlash','majorFlash','rockBump','flash','bump','guard','ram','spin','silent','immune','burn','reveal','hiss'])s[k]=Math.max(0,(s[k]||0)-dt)
+    if(s.spin<1e-8){if(wasSpinning)cue(s,'a8','release');s.spin=0}
+    if(s.immune<1e-8)s.immune=0
     for(let k in s.cool)s.cool[k]=Math.max(0,s.cool[k]-dt)
     for(let k=0;k<s.lit.length;k++)s.lit[k]=Math.max(0,s.lit[k]-dt)
     s.hold=input[9]&&!s.jump&&reserves(s.team).length?s.hold+dt:0
     if(s.hold>=.4-1e-8){
-      s.jump=4.6+dt;s.cloak=0;s.charge=0;s.guard=0;s.ram=0;s.contact=0;effect('warp',s)
+      s.armed=0;s.jump=4.6+dt;s.cloak=0;s.charge=0;s.guard=0;s.ram=0;s.contact=0;effect('warp',s)
     }
     if(s.jump){s.barrierOn=false;s.jump=Math.max(1e-8,s.jump-dt);return}
+    const boost=s.gear.find(q=>q.id==='a14')
+    if(boost&&!s.spin&&!s.boostTicks&&!s.lockTicks&&input[boost.key]&&!s.last[boost.key]){
+      s.energy=0;s.lockTicks=120*boost.lock;s.charge=0
+      ;(s.shown??=new Set()).add(boost.id);cue(s,boost.id)
+    }
     const barrier=s.gear.find(q=>q.id==='a11')
-    if(barrier&&input[barrier.key]&&!s.cool.a11){
+    if(!s.spin&&barrier&&input[barrier.key]&&!s.cool.a11){
       if(pay(s,(s.barrierOn?0:barrier.e)+barrier.drain*dt)){
         s.shield=barrier.l;(s.shown??=new Set()).add('a11')
       }
     }
-    if(s.barrierOn&&!s.shield)s.cool.a11=.75
+    if(!s.barrierOn&&s.shield)cue(s,'a11')
+    if(s.barrierOn&&!s.shield){s.cool.a11=.75;cue(s,'a11','release')}
+    const cloaked=!!s.cloak
     s.barrierOn=!!s.shield
     const cloak=s.gear.find(q=>q.id==='a1')
-    if(cloak&&input[cloak.key]&&!s.last[cloak.key]&&!s.cool.a1){
+    if(!s.spin&&cloak&&input[cloak.key]&&!s.last[cloak.key]&&!s.cool.a1){
       s.cloak=s.cloak?0:pay(s,cloak.e)?cloak.duration:0;s.cool.a1=.45
       if(s.cloak)(s.shown??=new Set()).add('a1')
     }
     if(s.cloak)s.cloak=pay(s,6*dt)?Math.max(0,s.cloak-dt):0
+    if(cloaked!==!!s.cloak)cue(s,'a1',s.cloak?'fire':'uncloak')
     s.rest=Math.max(0,s.rest-dt)
-    if(!s.rest&&!s.shield&&!s.cloak&&s.charge<1)s.energy=Math.min(s.cfg.bat,s.energy+dt*s.cfg.regen)
+    if(!s.lockTicks&&!s.rest&&!s.shield&&!s.cloak&&s.charge<1)s.energy=Math.min(s.cfg.bat,s.energy+dt*s.cfg.regen*(1+s.boost/100))
+    const omni=s.gear.find(q=>q.id==='a13')
+    if(omni&&input[omni.key]&&!s.spin){
+      s.omni=true
+      const f=+!!input[0]-+!!input[11],x=+!!input[2]-+!!input[1]
+      if((f||x)&&pay(s,omni.drain*dt)){
+        s.rest=.4;s.strafe=x;s.drive=f
+        ;(s.shown??=new Set()).add(omni.id)
+        if(!s.jetsOn)cue(s,omni.id)
+      }
+    }
+    s.jetsOn=!!(s.strafe||s.drive)
+    const fuse=s.gear.find(q=>q.id==='a12')
+    if(fuse&&input[fuse.key]&&!s.last[fuse.key]&&!s.spin){
+      s.armed++;(s.shown??=new Set()).add(fuse.id)
+      if(s.armed<3)cue(s,fuse.id)
+    }
   }
   function beam(s,t,q){
     const rel=frame(s,t),auto=q.id==='w3',fire=q.id==='w8',angle=auto?rel.a:s.angle
@@ -315,19 +406,18 @@ export function duel(fleets,open,seed,opts={}){
     }
     if(q.id==='w13')s.contact=connect&&!t.shield?s.contact+dt:0
     if(connect&&!t.ghost){
-      hit(t,s,q.d*s.cfg.damage*dt*(q.id==='w13'&&q.l===4?1+Math.min(.6,s.contact):1),true)
-      if(fire&&q.l===4&&!t.shield){t.burn=2;t.igniter={x:s.x,y:s.y,team:s.team,slot:s.slot,power:s.cfg.damage}}
-    }else if(block&&(!auto||!hidden(t)&&rel.d<=q.r))rockHit(block,q.d*s.cfg.damage*dt)
-    if(auto&&!connect)return
+      hit(t,s,q.d*s.cfg.damage*dt*(q.id==='w13'&&q.l===4?1+Math.min(.6,s.contact):1),true,false,q.id)
+      if(fire&&q.l===4&&!t.shield){t.burn=2;t.igniter={id:'w8',x:s.x,y:s.y,team:s.team,slot:s.slot,power:s.cfg.damage}}
+    }else if(block)rockHit(block,q.d*s.cfg.damage*dt)
     if(fire){
       const spread=q.l>=3?.53:.32
-      lines.push({x:s.x,y:s.y,a:angle,d:reach,spread,left:.025,flame:true})
-    }else trace(s,angle,auto?rel.d:reach,auto?'#fc5a54':'#64faff',2)
+      lines.push({x:s.x,y:s.y,a:angle,d:reach,spread,left:.025,flame:true,owner:s.team})
+    }else trace(s,angle,auto&&connect?rel.d:reach,auto?'#fc5a54':'#64faff',2)
   }
   function fireGear(s,t,q,down,pressed){
     const {id,l}=q,rel=t.ghost?{d:Infinity,a:s.angle}:frame(s,t)
     if(s.silent&&id==='w13')s.contact=0
-    if(id==='a1'||id==='a11'||s.jump||s.silent&&id[0]==='w')return
+    if((s.spin&&id[0]==='a')||id==='a1'||id==='a11'||id==='a12'||id==='a13'||id==='a14'||s.jump||s.silent&&id[0]==='w')return
     if(id==='w6'){
       if(hidden(t))return
       const lead=rel.d/q.v
@@ -337,10 +427,11 @@ export function duel(fleets,open,seed,opts={}){
     }
     if(id==='w13'&&!down)s.contact=0
     if(id==='w10'&&s.charge>0){
-      if(down){if(s.charge<1&&s.charge+dt/q.duration>=1-1e-9)effect('charged',s);s.charge=s.charge+dt/q.duration>=1-1e-9?1:s.charge+dt/q.duration;return}
+      if(down){if(s.charge<1&&s.charge+dt/q.duration>=1-1e-9)effect('charged',s);
+        s.charge=s.charge+dt/q.duration>=1-1e-9?1:s.charge+dt/q.duration;return}
       const u=s.charge
-      spawn(s,q,s.angle,0,{full:u===1,dmg:12+(q.d-12)*u,r:4+u*(l===4?14:8),hp:Math.ceil(q.h*u),max:Math.ceil(q.h*u)})
-      s.rest=.4;s.cool[id]=q.c;s.charge=0;s.cloak=0;effect('boom',s);return
+      spawn(s,q,s.angle,0,{full:u===1,chargeFraction:u,dmg:12+(q.d-12)*u,r:4+u*(q.z-4),hp:Math.ceil(q.h*u),max:Math.ceil(q.h*u)})
+      s.rest=.4;s.cool[id]=q.c;s.charge=0;s.cloak=0;effect(u===1?'full':'fire',s,s.team,id,u);return
     }
     if(!down)return
     const owned=p=>p.owner===s.team&&p.id===id&&!p.dead
@@ -349,23 +440,37 @@ export function duel(fleets,open,seed,opts={}){
       const shell=shots.find(owned)
       if(shell){burst(shell);s.cloak=0;return}
     }
-    if(s.cool[id]>0)return
+    if(s.cool[id]>1e-8)return
     if(id==='w11'&&shots.filter(p=>owned(p)&&p.slot===s.slot).length>=3)return
-    if((id==='w3'||id==='a3')&&(rel.d>q.r||hidden(t)))return
-    if(id==='w9'&&shots.filter(owned).length>q.n)return
+    // A visible ship gives a bearing even beyond laser range. Never track a cloak.
+    if(id==='w3'&&(t.ghost||hidden(t)))return
+    if(id==='a3'&&(rel.d>q.r||hidden(t)))return
+    const mines=id==='w9'?activeMines(shots,s.team):null
+    if(mines&&mines.length>q.n)return
     if(!pay(s,q.e+q.drain*dt)){if(id==='w13')s.contact=0;return}
     if(id[0]==='w'){s.rest=.4;s.cloak=0}
     s.cool[id]=q.c;(s.shown??=new Set()).add(id)
-    if(id==='w14'||id==='w11')effect(id==='w14'?'twins':'plasma',s)
-    else if(id==='w1'||id==='w12')effect('rocket',s)
-    else if(!q.drain)effect(['w2','w11','w15'].includes(id)?'boom':id[0]==='a'?'warp':'pop',s,s.team)
-    else if(!s.hum||game.time>s.hum){effect('hum',s);s.hum=game.time+.16}
+    if(!q.drain)cue(s,id,id==='w10'?'windup':'fire')
+    else if(!(s.loops?.[id]>game.time)){
+      (s.loops??={})[id]=game.time+.14;cue(s,id)
+    }
     switch(id){
       case 'w3':case 'w8':case 'w13':beam(s,t,q);break
+      case 'w17':{
+        spawn(s,q)
+        // Apply muzzle impulse after launch. Lateral momentum is untouched.
+        const x=Math.cos(s.angle),y=Math.sin(s.angle)
+        const forward=x*s.vx+y*s.vy,cruise=3.25*s.cfg.v
+        // Absorb ordinary forward drive, then add a mass-dependent reverse impulse.
+        // Existing slingshot speed is preserved above the recoil ceiling.
+        const kick=Math.min(clamp(forward,0,cruise)*.87+104/Math.sqrt(s.cfg.m),
+                            Math.max(0,forward+Math.max(185,cruise*1.35)))
+        s.vx-=kick*x;s.vy-=kick*y
+        break
+      }
       case 'w6':spawn(s,q,s.turret);break
       case 'w7':for(let j=0;j<q.n;j++)spawn(s,q,s.angle+.72*(j/(q.n-1)-.5));break
       case 'w9':{
-        const mines=shots.filter(owned)
         if(mines.length>=q.n)explode(mines[0])
         const mine=spawn(s,q,s.angle+PI,0,{vx:0,vy:0,life:Infinity,remaining:Infinity,detect:q.r});mine.anchor={x:mine.x,y:mine.y};break
       }
@@ -378,18 +483,18 @@ export function duel(fleets,open,seed,opts={}){
       for(const o of bodies.slice())if(!o.g&&o.type<=8&&frame(s,o).d<=q.r){
         const b=frame(s,o);trace(s,b.a,b.d,'#d0feff');rockHit(o,24)
       }
-      for(const p of shots)if(!p.dead&&hostile(p.owner,s.team)){
+      for(const p of shots.slice())if(!p.dead&&p.id!=='a8'&&hostile(p.owner,s.team)){
         const b=frame(s,p)
-        if(b.d<=q.r){trace(s,b.a,b.d,'#d0feff');p.hp-=p.id==='w1'?2:l>=4&&p.max>=3?2:1;if(p.hp<=0)destroy(p)}
+        if(b.d<=q.r){trace(s,b.a,b.d,'#d0feff');p.hp-=p.id==='w4'?1:p.id==='w1'?2:l>=4&&p.max>=3?2:1;if(p.hp<=0)destroy(p)}
       }
-      for(const o of ships)if(hostile(o.team,s.team)&&o.hp>0&&!o.exited&&frame(s,o).d<=q.r){const b=frame(s,o);trace(s,b.a,b.d,'#a9faff');hit(o,s,q.d);s.cloak=0}
+      for(const o of ships)if(hostile(o.team,s.team)&&o.hp>0&&!o.exited&&frame(s,o).d<=q.r){const b=frame(s,o);trace(s,b.a,b.d,'#a9faff');hit(o,s,q.d,false,false,id);s.cloak=0}
       break
       case 'a3':{
         const force=q.force*dt/t.cfg.m
         t.vx-=Math.cos(rel.a)*force;t.vy-=Math.sin(rel.a)*force
         trace(s,rel.a,rel.d,'#8f79ee');break
       }
-      case 'a7':for(let j=0;j<q.n;j++)waves.push({owner:s.team,slot:s.slot,x:s.x,y:s.y,v:q.v,r:-j*q.v*.32,max:q.r,dmg:q.d});break
+      case 'a7':for(let j=0;j<q.n;j++)waves.push({id:'a7',delayed:!!j,owner:s.team,slot:s.slot,x:s.x,y:s.y,v:q.v,r:-j*q.v*.32,max:q.r,dmg:q.d});break
       default:spawn(s,q)
     }
   }
@@ -438,14 +543,19 @@ export function duel(fleets,open,seed,opts={}){
       const rel=frame(s,p)
       if(rel.d>35+p.r||!touches(s,rel.x,rel.y,p.r))continue
       if(s.shield>=4&&['w1','w6','w7','shard','w12','w14'].includes(p.id)){
-        p.owner=s.team;p.slot=s.slot;p.vx*=-1;p.vy*=-1;p.age=0;effect('shield',s);return
+        p.owner=s.team;p.slot=s.slot;p.vx*=-1;p.vy*=-1;p.age=0;s.blockFlash=.18;effect('barrier',s);return
       }
       if(p.id==='a8'){
-        if(!s.shield&&!s.immune){s.spin=4;s.immune=9;s.reveal=.35}
-        effect('warp',p)
+        if(!s.immune){
+          s.spin=spec('a8',p.l).duration;s.immune=s.spin+5;s.reveal=.35
+          if(s.shield)s.cool.a11=.75
+          s.shield=s.cloak=0;s.barrierOn=false
+          cue(s,'a8','disrupt')
+        }
+        effect('spark',p)
       }else if(p.id==='w9'){explode(p);return}
       else hit(s,p,p.dmg)
-      if(p.id==='w4')burst(p);else p.dead=true
+      destroy(p,true)
       return
     }
   }
@@ -455,29 +565,41 @@ export function duel(fleets,open,seed,opts={}){
     if(orbital)orbit(game.time)
     for(const rock of bodies)if(!rock.g)move(rock)
     for(let i=lines.length-1;i>=0;i--)if((lines[i].left-=dt)<=0)lines.splice(i,1)
+    for(const s of ships)s.hpBefore=s.hp
     for(const s of ships)if(s.hp>0&&!s.exited)tickPilot(s,inputs[s.team]||[])
+    // A browser that plays ahead of the server waits for the server to say so.
+    if(!opts.predict)for(const s of ships)if(s.armed===3&&!s.scuttled&&!s.exited)selfDestruct(s,s.gear.find(q=>q.id==='a12'))
     for(const s of ships){
       if(s.hp<=0||s.exited)continue
       if(s.dummy){move(s);continue}
       const input=inputs[s.team]||[],t=nearest(s,s.team)
-      steer(s,s.jump?0:s.spin?1:+!!input[2]-+!!input[1])
-      s.thrust=input[0]&&!s.jump
+      steer(s,s.jump||s.omni?0:s.spin?1:+!!input[2]-+!!input[1])
+      s.thrust=s.omni?s.drive>0:input[0]&&!s.jump
       if(!opts.practice&&!t.ghost&&!hidden(t)){
         const info=game.intel[s.team]
         info.top=Math.max(info.top,dist(t.vx,t.vy));info.hull=t.id
         if(s.thrust&&frame(s,t).d>500)info.closing+=dt
       }
-      if(s.thrust){
+      if(s.omni&&(s.drive||s.strafe)){
+        // Ship-local impulse, independent of the pre-existing drift.
+        const a=s.angle+Math.atan2(s.strafe,s.drive),x=Math.cos(a),y=Math.sin(a)
+        const push=s.gear.find(q=>q.id==='a13').force*dt*s.cfg.a*2.65*(s.cloak?.8:1)
+        const impulse=clamp(speed(s)-s.vx*x-s.vy*y,0,push)
+        s.vx+=x*impulse;s.vy+=y*impulse
+      }else if(s.thrust){
         const v=Math.max(opts.classic?speed(s):wellLimit(s,bodies),dist(s.vx,s.vy)),acc=dt*s.cfg.a*2.65*(s.cloak?.8:1)
         s.vx+=Math.cos(s.angle)*acc;s.vy+=Math.sin(s.angle)*acc
         const scale=Math.min(1,v/(dist(s.vx,s.vy)||1));s.vx*=scale;s.vy*=scale
       }
       if(s.burn&&!s.shield)hit(s,s.igniter,dt*6*s.igniter.power,true)
       if(s.hp<=0)continue
+      const hadCloak=s.cloak
       for(const q of s.gear){
         const aimAt=opts.practice&&['w8','w13','w15'].includes(q.id)?nearest(s,s.team,true):t
         fireGear(s,aimAt,q,input[q.key],input[q.key]&&!s.last[q.key])
       }
+      if(s.loops?.a3&&game.time>=s.loops.a3){delete s.loops.a3;cue(s,'a3','release')}
+      if(hadCloak&&!s.cloak)cue(s,'a1','uncloak')
       if(s.shown)for(const id of s.shown)seen[s.team].add(id)
       s.last=input.slice()
       if(s.ram&&s.ramReady&&!t.ghost){
@@ -485,7 +607,7 @@ export function duel(fleets,open,seed,opts={}){
         const q=s.gear.find(q=>q.id==='w15'),r=frame(s,t),delta=diff(r.a-s.angle,TAU)
         if(r.d<q.r+14&&Math.abs(delta)<.65&&Math.abs(Math.sin(delta)*r.d)<26){
           const co=Math.cos(r.a),si=Math.sin(r.a),closing=(s.vx-t.vx)*co+(s.vy-t.vy)*si
-          hit(t,s,(q.d+Math.max(0,closing)*(q.l>=4?.14:.09))*s.cfg.damage,false,q.l>=4)
+          hit(t,s,ramDamage(q,s.vx*co+s.vy*si,closing)*s.cfg.damage,false,q.l>=4,q.id)
           s.ramReady=false;s.vx-=co*130;s.vy-=si*130;t.vx+=co*100/t.cfg.m;t.vy+=si*100/t.cfg.m
         }
       }
@@ -509,14 +631,14 @@ export function duel(fleets,open,seed,opts={}){
             s.rockBump=.32
             const k=zone(s,Math.atan2(y,x))
             if(s.shield||s.armor[k]>0){
-              s.lit[k]=.25;effect('shield',b,s.team)
+              s.lit[k]=.25;s.blockFlash=.18;effect(s.shield?'barrier':'shield',b,s.team)
             }else{
               s.hp-=1;s.flash=.085;effect('hit',s)
             }
           }else if(b.g&&s.bump<=0&&impact>0){
             s.bump=.32
             s.hp-=(b===planet?1:.55)*s.cfg.m*(3+impact*.052)*(s.shield?.5:1)
-            s.flash=.085;effect('hit',s)
+            s.flash=.085;if(s.shield)s.blockFlash=.18;effect(s.shield?'barrier':'hit',s)
           }
         }}
       move(s)
@@ -534,20 +656,44 @@ export function duel(fleets,open,seed,opts={}){
       const w=waves[i]
       w.r+=w.v*dt
       if(w.r<0)continue
+      if(w.id==='a7'&&!w.sounded){w.sounded=true;if(w.r<=w.v*dt+1e-6&&w.delayed)effect('fire',w,w.owner,'a7')}
       if(!w.visual){
-        for(const p of shots)if(!p.dead&&hostile(p.owner,w.owner)&&Math.abs(frame(w,p).d-w.r)<p.r+6)destroy(p)
+        // Each front touches a projectile once, even if the shot moves with it.
+        if(w.id==='a7')for(const o of bodies.slice())if(!o.g&&Math.abs(frame(w,o).d-w.r)<o.r+2)rockHit(o,o.hp)
+        w.intercepted??=new Set()
+        for(const p of shots.slice()){
+          if(p.dead||p.id==='w17'||!hostile(p.owner,w.owner)||w.intercepted.has(p))continue
+          if(Math.abs(frame(w,p).d-w.r)>=p.r+6)continue
+          w.intercepted.add(p)
+          if(p.id==='w11'){
+            if(!p.faded&&p.life-p.age>5+1e-8){
+              p.faded=true;p.dmg*=.5;p.hp=Math.max(1,Math.ceil(p.hp*.5));effect('spark',p)
+              continue
+            }
+            p.hp=0
+          }else p.hp--
+          if(p.hp<=0){
+            const start=shots.length
+            destroy(p)
+            for(let j=start;j<shots.length;j++)w.intercepted.add(shots[j])
+          }
+        }
         w.struck??=new Set()
         for(const t of ships)if(t.hp>0&&!t.exited&&hostile(t.team,w.owner)&&!w.struck.has(t)&&Math.abs(frame(w,t).d-w.r)<20){hit(t,w,w.dmg);w.struck.add(t)}
       }
       if(w.r>=w.max)waves.splice(i,1)
     }
     for(const p of shots.slice())if(!p.dead)flight(p)
-    for(let i=0;i<shots.length;i++){
+    const collisions=shots.length
+    for(let i=0;i<collisions;i++){
       const p=shots[i]
       if(p.dead)continue
-      for(let j=i+1;j<shots.length;j++){
+      for(let j=i+1;j<collisions;j++){
         const q=shots[j]
-        if(q.dead||!hostile(p.owner,q.owner)||p.max===1&&q.max===1||frame(p,q).d>p.r+q.r)continue
+        if(q.dead||p.id==='a8'||q.id==='a8'||!hostile(p.owner,q.owner)||p.max===1&&q.max===1||frame(p,q).d>p.r+q.r)continue
+        // A fusion bolt burns through light rounds without losing integrity.
+        if(p.id==='w2'&&lightRounds.has(q.id)){destroy(q);continue}
+        if(q.id==='w2'&&lightRounds.has(p.id)){destroy(p);break}
         const loss=p.hp
         p.hp-=q.hp;q.hp-=loss
         if(q.hp<=0)destroy(q)
@@ -555,10 +701,17 @@ export function duel(fleets,open,seed,opts={}){
       }
     }
     for(let i=shots.length-1;i>=0;i--)if(shots[i].dead)shots.splice(i,1)
+    for(const s of ships){
+      const loss=s.hpBefore-s.hp
+      if(loss>0){
+        s.trailHP=Math.max(s.trailHP||0,s.hpBefore);s.trailUntil=game.time+.7
+        if(loss>.2*s.cfg.hp)s.majorFlash=.27
+      }else if(game.time>=s.trailUntil)s.trailHP=s.hp
+    }
     if(opts.practice){
       for(const s of ships){
-        if(!s.team&&opts.invincible)s.hp=s.cfg.hp
-        if(!s.team&&opts.infinite)s.energy=s.cfg.bat
+        if(!s.team&&opts.invincible&&!s.scuttled)s.hp=s.cfg.hp
+        if(!s.team&&opts.infinite&&!s.lockTicks)s.energy=s.cfg.bat
         if(s.hp<=0&&!s.down){
           s.down=true;effect('kill',s)
           s.respawnAt=game.time+1.6
@@ -580,7 +733,7 @@ export function duel(fleets,open,seed,opts={}){
         s.down=true;s.jump=0;effect('kill',s)
         const other=ships[1-s.team]
         const killer=teams[1-s.team][s.killSlot]||other
-        killer.build.kills++
+        if(!s.scuttled)killer.build.kills++
         game.losses.push({team:s.team,id:s.id,at:game.time})
         if(game.after===null){game.after=360;effect('aftermath',s)}
       }else if(s.hp>0&&!s.exited&&s.jump&&s.jump<1e-6){
@@ -595,6 +748,49 @@ export function duel(fleets,open,seed,opts={}){
     }
     game.need=ships.filter(s=>s.down||s.exited).map(s=>s.team)
   }
+  const progress=['after','losses','intel','time','done','winner','need']
+  // Call between steps in a duel, not in practice. Pending events are not included: handle them first.
+  function save(){
+    const pack=s=>s&&{...Object.fromEntries(Object.entries(s).filter(([k])=>!derived.has(k))),thrust:!!s.thrust,shown:s.shown&&[...s.shown],kills:s.build.kills}
+    return JSON.stringify({start,open:lead,opts,seed,active:ships.map(s=>s.slot),teams:teams.map(f=>f.map(pack)),
+      heavy:bodies.filter(b=>b.g),rocks:bodies.filter(b=>!b.g),shots,lines,
+      waves:waves.map(w=>({...w,struck:w.struck&&[...w.struck].map(s=>[s.team,s.slot]),intercepted:w.intercepted&&[...w.intercepted].map(p=>shots.indexOf(p)).filter(i=>i>=0)})),
+      seen:seen.map(ids=>[...ids]),...Object.fromEntries(progress.map(k=>[k,game[k]]))},packValue)
+  }
+  // The constructor has already rebuilt the fixed scene from the starting seed.
+  function load(v){
+    seed=v.seed
+    for(const k of progress)game[k]=v[k]
+    v.teams.forEach((f,i)=>f.forEach((o,j)=>{
+      if(!o)return
+      const {kills,shown,...rest}=o,s=teams[i][j]
+      Object.assign(s,rest);s.build.kills=kills
+      if(shown)s.shown=new Set(shown)
+    }))
+    v.active.forEach((slot,i)=>ships[i]=teams[i][slot])
+    const heavy=bodies.filter(b=>b.g)
+    heavy.forEach((b,i)=>Object.assign(b,v.heavy[i]))
+    bodies.splice(0,bodies.length,...heavy,...v.rocks)
+    shots.push(...v.shots);lines.push(...v.lines)
+    waves.push(...v.waves.map(w=>({...w,...w.struck&&{struck:new Set(w.struck.map(([i,j])=>teams[i][j]))},...w.intercepted&&{intercepted:new Set(w.intercepted.map(i=>shots[i]))}})))
+    v.seen.forEach((ids,i)=>ids.forEach(id=>seen[i].add(id)))
+  }
+  // For predicting an online duel: goes on from what the server told this player instead of a full save.
+  game.follow=v=>{
+    Object.assign(game,{time:v.time,need:[],after:null,done:false})
+    ships.splice(0,2,...v.ships)
+    const m=v.bodies.find(b=>b.type===7&&b.g)
+    orbital=!!m
+    if(m){
+      Object.assign(moon,m);spin=m.spin
+      moonAngle=Math.atan2(moon.y-planet.y,moon.x-planet.x)-v.time*spin
+    }
+    bodies.splice(0,bodies.length,planet,...m?[moon]:[],...v.bodies.filter(b=>!b.g))
+    shots.splice(0,shots.length,...v.shots);waves.splice(0,waves.length,...v.waves)
+    lines.length=events.length=0
+  }
+  game.save=save
+  if(saved)load(saved)
   return game
 }
 export const hidden=s=>s.cloak>0&&s.reveal<=0

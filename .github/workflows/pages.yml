@@ -1,0 +1,67 @@
+name: Web page
+
+# Publishes the game to https://sp3akerandrew.github.io/Star-Skirmishers/ after every change to multiplayer.
+# It plays on the main server and stops if the module there has other rules. Publish the module first, then run this again.
+on:
+  push:
+    branches: [multiplayer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Copies of this repository don't publish a page of their own.
+    if: github.repository == 'sp3akerAndrew/Star-Skirmishers' && github.ref == 'refs/heads/multiplayer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix spacetimedb
+      - run: node build.mjs
+      - run: |
+          node tests/rules.mjs
+          node tests/restore.mjs
+          node tests/online.mjs
+          node tests/lag.mjs
+      - run: npm run check
+        working-directory: spacetimedb
+      - run: npm test
+        working-directory: spacetimedb
+      - run: node check-server.mjs
+      - run: |
+          mkdir site
+          cp Star_Skirmishers_1.13.html site/index.html
+      # The browser Rust client is already built. If the rust-page branch exists, its files are served under /rust/.
+      - run: |
+          found=0
+          git ls-remote --exit-code origin refs/heads/rust-page || found=$?
+          if [ $found = 0 ]; then
+            git fetch --depth 1 origin refs/heads/rust-page
+            mkdir site/rust
+            git archive FETCH_HEAD | tar x -C site/rust
+          elif [ $found != 2 ]; then
+            exit $found
+          fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        id: deploy

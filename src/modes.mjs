@@ -24,7 +24,6 @@ function modesMenu(){
   modeMenu('OTHER GAME MODES','SET YOUR OWN RULES OR TRY A BUILD ON THE RANGE.',[
     ['CUSTOM SKIRMISH',()=>configure('custom')],['SANDBOX',()=>configure('sandbox')]])
 }
-function offline(){modeMenu('ONLINE DUEL','GRAY MATTERS CONNECTION IS PLANNED FOR A LATER RELEASE.',[['PLAY ON THIS COMPUTER',()=>go('local')]])}
 function configure(m){
   returnRange=false;mode=m
   options=m==='sandbox'?{bots:1,fixed:1,moving:1,behavior:3,planet:true,moon:false,rocks:4,invincible:true,infinite:false,respawn:true,free:false,skill:1}
@@ -80,7 +79,7 @@ function sandboxLaunch(){
   const o=options
   for(let j=0;j<o.bots+o.fixed+o.moving;j++){
     const f=fleet(2000,1,false,faction[1]);f.cash=1000
-    if(j<o.bots)buildCPU(f,(j*5+5)%12,1,new Set(),levelAI)
+    if(j<o.bots)buildCPU(f,(j*5+5)%strategies.length,1,new Set(),levelAI)
     else purchase(f,0,1)
     teams.push(f)
   }
@@ -123,15 +122,22 @@ function deployView(){
    const hover=ready&&hot(x,91,296,463,()=>shipIndex=j)
    panel(x,91,296,463,hover?white:shipIndex===j?c:edge,shipIndex===j?'#163047':'#0b131e')
    if(!b){label(j>=f.ships.length?'LOCKED':'EMPTY',x+148,310,edge,2);continue}
+   const destroyed=s&&s.hp<=0
+   if(destroyed){ctx.save();ctx.globalAlpha=.55}
    label((j+1)+' '+shipTitle(b),x+148,107,ready?white:dim,2)
-   hullArt(b.id,faction[dock],x+148,168,68)
-   label(ready?investment(b)+' CR / '+b.kills+(b.kills===1?' KILL':' KILLS'):s.hp<=0?'DESTROYED':'EXITING',x+148,211,ready?c:red,2)
-   honors(b,faction[dock],x+20,143)
+   hullArt(b.id,faction[dock],x+148,168,68,destroyed)
+   label(ready?investment(b)+' CR / '+b.kills+(b.kills===1?' KILL':' KILLS'):destroyed?'':'EXITING',x+148,211,ready?c:red,2)
+   if(!destroyed)honors(b,faction[dock],x+20,143)
    if(s&&s.hp>0){txt('HP '+Math.ceil(s.hp),x+14,173,white);ctx.save();ctx.scale(2,2);shieldDial(s,(x+253)/2,85,13);ctx.restore()}
    let y=248
    for(const id of [...b.w,...b.a,...lists[2].filter(id=>b.levels[id])]){
-     txt(id==='w6'?'AUTOCANNON':db[id].name,x+14,y,id[0]==='w'?white:id[0]==='a'?ice:gold)
-     txt('L'+b.levels[id],x+280,y,c,2,'right');y+=21
+     txt(id==='w6'?'AUTOCANNON':id==='a14'?'SUPERCHARGE':db[id].name,x+14,y,destroyed?'#a5acb6':id[0]==='w'?white:id[0]==='a'?ice:gold)
+     txt('L'+b.levels[id],x+280,y,destroyed?'#a5acb6':c,2,'right');y+=21
+   }
+   if(destroyed){
+     ctx.restore()
+     rect(x+12,200,272,36,'#20262f')
+     label('DESTROYED',x+148,211,'#bcc1cb',2)
    }
  }
  for(let i=0;i<f.ships.length;i++){
