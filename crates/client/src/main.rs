@@ -2,7 +2,10 @@
 //! like the original did on its canvas.
 #[cfg(feature = "measure")]
 mod measure;
+#[cfg(feature = "profile")]
+mod profile;
 mod show;
+mod trim;
 
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButtonInput;
@@ -33,8 +36,14 @@ fn main() {
     let plugins = DefaultPlugins
         .set(WindowPlugin { primary_window: Some(window), ..default() })
         .set(RenderPlugin { render_creation: graphics.into(), ..default() });
+    #[cfg(feature = "profile")]
+    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: |_| Some(Box::new(profile::Profile)), ..default() });
     let mut app = App::new();
-    app.add_plugins(plugins);
+    if trim::on() {
+        app.add_plugins(trim::plugins(plugins)).add_plugins(trim::Trim);
+    } else {
+        app.add_plugins(plugins);
+    }
     #[cfg(feature = "measure")]
     measure::install(&mut app);
     app
@@ -118,7 +127,11 @@ fn picture(
     mut shown: Local<(f64, bool)>,
 ) {
     let began = game::platform::now() * 1000.0;
-    ui.frame(time.delta_secs_f64().min(0.1));
+    #[cfg(feature = "measure")]
+    let sec = measure::still(&mut commands).unwrap_or(time.delta_secs_f64());
+    #[cfg(not(feature = "measure"))]
+    let sec = time.delta_secs_f64();
+    ui.frame(sec.min(0.1));
     show::show(&ui.c, &screen, &mut meshes);
     ui.picture_drawn(time.delta_secs_f64() * 1000.0, began);
     let now = (ui.zoom(), ui.over_target());

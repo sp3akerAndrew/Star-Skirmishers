@@ -127,6 +127,10 @@ mod desktop {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
     }
     pub fn seed() -> u64 {
+        #[cfg(feature = "measure")]
+        if std::env::var_os("STILLS").is_some() {
+            return 1;
+        }
         since_1970().as_nanos() as u64
     }
     pub fn browser() -> (String, &'static str) {

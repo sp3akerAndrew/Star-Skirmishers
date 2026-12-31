@@ -116,6 +116,8 @@ The game's code in JavaScript only lists what to draw. The browser draws it afte
 
 To measure again, build with `--features measure` and start with `--bench=local --out=times.json`, or `?bench=local` in the browser. See `measure.rs`. `NO_VSYNC=1` lets the desktop program draw more pictures than the screen shows.
 
+`trim.rs` turns off the parts of Bevy that the game does not use: 3D, sprites, tile maps, statistics, and a second drawing pass for colors with more bits than the screen has. In the three fights at 1920x1080 on a Ryzen 5 3500U this raised the pictures per second from 225 to about 300 on one core, and from 253 to about 310 with `--features threads`. The graphics chip is then busy all the time. Locking the program to one core makes no difference. To use one of these parts later, delete its line in `trim.rs`. With `--features measure`, `NO_TRIM=1` runs with all of Bevy, and `STILLS=folder` saves pictures that should be the same in two builds. `--features profile` lists the time of every system.
+
 ## Verify
 
 ```powershell

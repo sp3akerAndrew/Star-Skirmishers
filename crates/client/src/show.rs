@@ -55,8 +55,12 @@ pub fn set_up(canvas: &Canvas, commands: &mut Commands, meshes: &mut Assets<Mesh
     let shown = meshes.add(nothing());
     let texture = Some(images.add(texture(canvas)));
     commands.spawn((Mesh2d(shown.clone()), MeshMaterial2d(materials.add(ColorMaterial { texture, ..default() })), NoFrustumCulling));
-    // Blending like a browser's canvas needs a surface that WebGL offers only with more bits per color (`Hdr`).
-    commands.spawn((Camera2d, CompositingSpace::Srgb, Hdr, Msaa::Off, projection(1.0)));
+    // `Srgb` blends like a browser's canvas. In a browser that needs a surface that WebGL offers only with more bits per
+    // color (`Hdr`), which costs more and a second pass over the whole picture.
+    let mut camera = commands.spawn((Camera2d, CompositingSpace::Srgb, Msaa::Off, projection(1.0)));
+    if cfg!(target_arch = "wasm32") || !crate::trim::on() {
+        camera.insert(Hdr);
+    }
     commands.insert_resource(Screen(shown, meshes.add(nothing())));
 }
 /// Shows the whole canvas in a window of any shape, like `game::canvas::points_per_pixel`.

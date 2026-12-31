@@ -39,3 +39,16 @@ pub fn install(app: &mut App) {
         ),
     );
 }
+
+/// With STILLS=folder, the time between two pictures is always the same, and some pictures become files. Two builds should
+/// then make the same files.
+pub fn still(commands: &mut bevy::prelude::Commands) -> Option<f64> {
+    use bevy::render::view::window::screenshot::{save_to_disk, Screenshot};
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let folder = std::env::var("STILLS").ok()?;
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if n % 150 == 100 {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("{folder}/{n:05}.png")));
+    }
+    Some(1.0 / 60.0)
+}

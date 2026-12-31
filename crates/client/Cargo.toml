@@ -11,7 +11,9 @@ path = "src/main.rs"
 
 [features]
 # Times each step of a frame while the computer plays, see crates/game/src/measure.rs.
-measure = ["game/measure"]
+measure = ["game/measure", "bevy/png"]
+# Lists the time of every system of Bevy, see src/profile.rs.
+profile = ["measure", "bevy/trace", "bevy/debug"]
 # Lets Bevy use several processor cores. Only for the desktop program.
 threads = ["bevy/multi_threaded"]
 
@@ -22,6 +24,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_log", "bevy_winit", "bevy_window", "bevy_render", "bevy_core_pipeline",
     "bevy_sprite_render", "bevy_image", "keyboard", "mouse", "touch",
 ] }
+
+# Keeps the names of the systems, which src/trim.rs needs.
+bevy_utils = { version = "0.20.1", default-features = false, features = ["debug"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgl2"] }
