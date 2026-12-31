@@ -11,10 +11,12 @@ if ($Public) {
     $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$PWD=game", "--remap-path-prefix=$HOME=home") -join [char]0x1f
 }
 
+$bindgen = $IsWindows ? './tools/bin/wasm-bindgen.exe' : './tools/bin/wasm-bindgen'
+
 function Build($package, $buildProfile, $name, $page) {
     cargo build -p $package --profile $buildProfile --target wasm32-unknown-unknown -j 4
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    & ./tools/bin/wasm-bindgen.exe --target web --no-typescript --remove-name-section --out-dir $out "target/wasm32-unknown-unknown/$buildProfile/$name.wasm"
+    & $bindgen --target web --no-typescript --remove-name-section --out-dir $out "target/wasm32-unknown-unknown/$buildProfile/$name.wasm"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     # Both have the same page, apart from the program that it starts.
     (Get-Content -Raw web/index.html).Replace('./star-skirmishers.js', "./$name.js") | Set-Content -NoNewline "$out/$page"

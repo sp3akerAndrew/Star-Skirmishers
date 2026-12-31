@@ -1,0 +1,49 @@
+name: Cloudflare page
+
+# Builds the browser rust client and publishes it to Cloudflare Pages, also from a private repository. Start it by hand,
+# see "Publishing to Cloudflare Pages" in RUST.md. It stops if the server on Maincloud has other rules than this source.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/cloudflare-pages]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Get the build tools
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.100.0
+          # The same version as in crates/light/Cargo.toml.
+          name=wasm-bindgen-0.2.131-x86_64-unknown-linux-musl
+          curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/$name.tar.gz
+          mkdir -p tools/bin
+          tar xzf $name.tar.gz --strip-components=1 -C tools/bin $name/wasm-bindgen
+      - name: Build the page
+        shell: pwsh
+        run: ./scripts/build-web.ps1 -Public
+      - name: Check that the server has the same rules
+        run: node scripts/check-server.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: dist/public
+      - name: Publish the page
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4.177.0 pages deploy dist/public --project-name=star-skirmishers --branch=main
