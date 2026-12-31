@@ -32,11 +32,11 @@ jobs:
           curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/$name.tar.gz
           mkdir -p tools/bin
           tar xzf $name.tar.gz --strip-components=1 -C tools/bin $name/wasm-bindgen
+      - name: Check that the server has the same rules
+        run: node scripts/check-server.mjs
       - name: Build the page
         shell: pwsh
         run: ./scripts/build-web.ps1 -Public
-      - name: Check that the server has the same rules
-        run: node scripts/check-server.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: page
