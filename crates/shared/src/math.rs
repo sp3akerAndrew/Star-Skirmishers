@@ -4,8 +4,10 @@ use std::f64::consts;
 pub const PI: f64 = consts::PI;
 pub const TAU: f64 = 2.0 * PI;
 /// Size of the arena, which wraps around at its edges.
-pub const W: f64 = 3000.0;
-pub const H: f64 = 1930.0;
+pub const W: f64 = 3000.0 * SCALE;
+pub const H: f64 = 1930.0 * SCALE;
+/// The square root of 1.33 * 0.85, because the area changed by these shares.
+const SCALE: f64 = 1.0632497354808041;
 /// Seconds per simulation step.
 pub const DT: f64 = 1.0 / 120.0;
 

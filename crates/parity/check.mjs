@@ -15,7 +15,8 @@ const all=lists.flat(),bits=ids=>[...ids||[]].reduce((m,k)=>m+2**all.indexOf(k),
 const send=value=>{const b=new TextEncoder().encode(JSON.stringify(value));const at=rust.input(b.length);new Uint8Array(rust.memory.buffer,at,b.length).set(b)}
 const bytes=r=>rust.memory.buffer.slice(Number(r&0xffffffffn),Number(r&0xffffffffn)+Number(r>>32n))
 const mask=keys=>keys.reduce((m,on,k)=>on?m+2**k:m,0)
-const cues=['shield','crack','hit','shatter','boom','spark','warp','charged','twins','plasma','rocket','pop','hum','assist','kill','aftermath']
+const cues=['fire','windup','full','charged','release','disrupt','uncloak','scuttle','warp','assist','shield','barrier','crack','hit','shatter','spark','detonate','blast','kill','aftermath']
+const item=id=>id==='shard'?99:id?all.indexOf(id):-1
 
 let names
 function state(g){
@@ -26,9 +27,11 @@ function state(g){
     const {taken,dealt,far,closing,top}=g.intel[i]
     add('intel '+i+' ',{taken,dealt,far,closing,top,seen:bits(g.seen[i])})
     const {slot,hp,energy,x,y,vx,vy,angle,steerDir,steerTime,approach,locked,assist,gain,wake,thrust,hold,rest,turret,jump,ram,ramReady,guard,charge,contact,cloak,
-      reveal,shield,barrierOn,spin,silent,immune,burn,rockBump,bump,flash,hiss,hum}=s
+      reveal,shield,barrierOn,spin,silent,immune,burn,rockBump,bump,flash,hiss,armed,scuttled,omni,strafe,drive,jetsOn,lockTicks,boostTicks,boost,blockFlash,breakFlash,majorFlash,trailHP,trailUntil}=s
     add('ship '+i+' ',{slot,hp,energy,x,y,vx,vy,angle,steerDir,steerTime,approach,locked,assist,gain,wake,thrust,hold,rest,turret,jump,ram,ramReady,guard,charge,contact,cloak,
-      reveal,shield,barrierOn,spin,silent,immune,burn,rockBump,bump,flash,hiss,hum,shown:bits(s.shown),killSlot:s.killSlot??-1,down:s.down,exited:s.exited,kills:s.build.kills,last:mask(s.last)})
+      reveal,shield,barrierOn,spin,silent,immune,burn,rockBump,bump,flash,hiss,shown:bits(s.shown),killSlot:s.killSlot??-1,down:s.down,exited:s.exited,kills:s.build.kills,last:mask(s.last),
+      armed,scuttled,omni,strafe,drive,jetsOn,lockTicks,boostTicks,boost,blockFlash,breakFlash,majorFlash,trailHP,trailUntil})
+    add('ship '+i+' loop ',['w3','w8','w13','a3'].map(k=>s.loops?.[k]))
     add('ship '+i+' armor ',[0,1,2,3].map(k=>s.armor[k]));add('ship '+i+' lit ',[0,1,2,3].map(k=>s.lit[k]))
     add('ship '+i+' cool ',s.gear.map(q=>s.cool[q.id]))
     const {load,v,a,r,m,hp:most,bat,regen,shield:sector,damage}=s.cfg
@@ -38,11 +41,11 @@ function state(g){
   })
   const list=(name,all,pick)=>{add(name,{s:all.length});all.forEach((o,i)=>add(name+' '+i+' ',pick(o)))}
   list('body',g.bodies,o=>({type:o.type,x:o.x,y:o.y,vx:o.vx,vy:o.vy,r:o.r,hp:o.g?0:o.hp}))
-  list('shot',g.shots,p=>({id:p.id==='shard'?99:all.indexOf(p.id),l:p.l,owner:p.owner,slot:p.slot??-1,x:p.x,y:p.y,vx:p.vx,vy:p.vy,r:p.r,age:p.age,life:p.life,remaining:p.remaining,
-    hp:p.hp,max:p.max,dmg:p.dmg,power:p.power,guide:p.guide,full:p.full,faded:p.faded,split:p.split,parked:p.parked,chase:p.chase}))
-  list('wave',g.waves,w=>({owner:w.owner,x:w.x,y:w.y,r:w.r,max:w.max,v:w.v,dmg:w.dmg,visual:w.visual,struck:w.struck?.size}))
+  list('shot',g.shots,p=>({id:item(p.id),l:p.l,owner:p.owner,slot:p.slot??-1,x:p.x,y:p.y,vx:p.vx,vy:p.vy,r:p.r,age:p.age,life:p.life,remaining:p.remaining,
+    hp:p.hp,max:p.max,dmg:p.dmg,power:p.power,guide:p.guide,charge:p.chargeFraction??-1,contact:p.contact,faded:p.faded,split:p.split,parked:p.parked,chase:p.chase}))
+  list('wave',g.waves,w=>({owner:w.owner,x:w.x,y:w.y,r:w.r,max:w.max,v:w.v,dmg:w.dmg,visual:w.visual,struck:w.struck?.size,id:item(w.id)}))
   list('line',g.lines,l=>({owner:l.owner,x:l.x,y:l.y,a:l.a,d:l.d,left:l.left,width:l.width,spread:l.spread}))
-  list('event',g.events,e=>({kind:cues.indexOf(e.kind),x:e.x,y:e.y,t:e.t,ship:e.ship?e.ship.team:-1}))
+  list('event',g.events,e=>({kind:cues.indexOf(e.kind),x:e.x,y:e.y,t:e.t,ship:e.ship?e.ship.team:-1,id:item(e.item),charge:e.chargeFraction??-1}))
   return v
 }
 function compare(g,label){
@@ -83,22 +86,22 @@ const pilots=skills=>g=>skills.map((skill,i)=>{
 function random(ships){
   const f=fleet(50000,ships,true,rnd(5)-1);f.cash=999999
   for(let i=0;i<ships;i++){
-    purchase(f,i,rnd(3));changeLevel(f,i,lists[0][rnd(14)])
-    for(let n=5+rnd(30);n--;)changeLevel(f,i,all[rnd(27)])
+    purchase(f,i,rnd(3));changeLevel(f,i,lists[0][rnd(lists[0].length)])
+    for(let n=5+rnd(30);n--;)changeLevel(f,i,all[rnd(all.length)])
   }
   commit(f);return f
 }
 /** Holds random keys for a while, mostly flying at the enemy. */
 function mash(){
-  const held=[0,1].map(()=>Array(24).fill(false))
+  const held=[0,1].map(()=>Array(29).fill(false))
   return ()=>held.map(k=>{
-    if(!rnd(12)){const i=rnd(24);k[i]=!k[i]&&(i!==9||!rnd(6))}
+    if(!rnd(12)){const i=rnd(29);k[i]=!k[i]&&(i!==9||!rnd(6))}
     return k.slice()
   })
 }
 
 let fleets=0
-for(let style=0;style<12;style++)for(let round=1;round<=5;round++)for(let skill=0;skill<3;skill++)for(let n=0;n<6;n++){
+for(let style=0;style<16;style++)for(let round=1;round<=5;round++)for(let skill=0;skill<3;skill++)for(let n=0;n<6;n++){
   const f=fleet(n%2?2000:400+rnd(1600),6,false,rnd(4)),seen=all.filter(()=>!rnd(5)),outranged=!rnd(2)
   f.cash=1000*round
   send({fleet:f,style,round,seen,outranged,skill})
@@ -111,7 +114,7 @@ for(let style=0;style<12;style++)for(let round=1;round<=5;round++)for(let skill=
 console.log(`${fleets} computer fleets are the same`)
 const scale=Number(process.argv[2]||1)
 for(let z=0;z<24*scale;z++){
-  const teams=[0,1].map(()=>{const f=fleet(2000,6,false,rnd(4));f.cash=1000*(1+z%5);buildCPU(f,rnd(12),1+z%5,new Set(),1);return f})
+  const teams=[0,1].map(()=>{const f=fleet(2000,6,false,rnd(4));f.cash=1000*(1+z%5);buildCPU(f,rnd(16),1+z%5,new Set(),1);return f})
   play({label:'match '+z,fleets:teams,open:teams.map(f=>f.ships.findIndex(Boolean)),limit:14400,keys:pilots([z%3,rnd(3)])})
 }
 for(let z=0;z<24*scale;z++)play({label:'random fleets '+z,fleets:[random(3),random(3)],open:[0,0],limit:9600,keys:z%2?pilots([2,2]):mash()})

@@ -8,13 +8,16 @@ use Item::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Item {
-    W14, W6, W3, W13, W2, W10, W1, W12, W11, W4, W9, W7, W8, W15,
-    A16, A11, A7, A3, A8, A1,
+    W14, W6, W3, W13, W2, W10, W17, W1, W12, W11, W4, W9, W7, W8, W15,
+    A16, A11, A7, A3, A8, A1, A12, A13, A14,
     S1, S2, S3, S4, S5, S6, S7,
 }
-pub const ITEMS: usize = 27;
-pub const ALL: [Item; ITEMS] =
-    [W14, W6, W3, W13, W2, W10, W1, W12, W11, W4, W9, W7, W8, W15, A16, A11, A7, A3, A8, A1, S1, S2, S3, S4, S5, S6, S7];
+pub const ITEMS: usize = 31;
+pub const ALL: [Item; ITEMS] = [
+    W14, W6, W3, W13, W2, W10, W17, W1, W12, W11, W4, W9, W7, W8, W15,
+    A16, A11, A7, A3, A8, A1, A12, A13, A14,
+    S1, S2, S3, S4, S5, S6, S7,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -35,26 +38,30 @@ const fn info(id: &'static str, name: &'static str, desc: &'static str, levels: 
     Info { id, name, desc, levels }
 }
 static INFO: [Info; ITEMS] = [
-    info("w14", "TWIN GUNS", "Twin streams of rapid fire.", ["Twin rounds / 2.75 damage each", "Faster rounds", "5 energy per pair", "Rapid cycling"]),
-    info("w6", "ROTATING AUTOCANNON", "Hold to track and fire live rounds.", ["Automatic tracking", "Faster tracking", "465 range", "Faster cycling"]),
-    info("w3", "TARGETING LASER", "Hold to track in any direction.", ["Automatic lock", "210 range", "252 range", "33 damage per second"]),
-    info("w13", "BEAM LASER", "Hold a narrow beam on target.", ["Forward beam", "540 range", "54 damage per second", "Up to +60% on sustained contact"]),
-    info("w2", "FUSION CANNON", "A heavy bolt. Lead your target.", ["Heavy bolt", "Velocity +30%", "440 range", "Damage +25% and size +20%"]),
-    info("w10", "CHARGE CANNON", "Hold to charge. Release to fire.", ["Release to fire", "Full charge in 1.4 seconds", "Faster shot / 63 max damage", "80 max damage / tougher bolt"]),
+    info("w14", "TWIN GUNS", "Twin streams of rapid fire.", ["Two rounds / 2.75 each", "Speed rises to 700", "5 energy per pair", "0.078 s between pairs"]),
+    info("w6", "ROTATING AUTOCANNON", "Hold to track and fire live rounds.", ["Tracking / 330 range", "Turn speed 3.7 rad/s", "465 range", "0.19 s between shots"]),
+    info("w3", "TARGETING LASER", "Tracks beyond range. Uses energy.", ["Automatic lock", "210 range", "252 range", "33 damage per second"]),
+    info("w13", "BEAM LASER", "Hold a narrow beam on target.", ["Forward beam", "378 range", "54 damage per second", "Up to +60% on sustained contact"]),
+    info("w2", "FUSION BLASTER", "Pierces light fire. Lead the target.", ["33 damage / 660 range", "Range rises to 820", "Velocity rises to 800", "42 damage / 20% wider"]),
+    info("w10", "CHARGE CANNON", "Hold to charge. Release to fire.", ["7 s / 60 full / size 24", "6 s / 650 range / 495 speed / size 30", "5 s / 95 full damage", "115 full / tougher / size 36"]),
+    info("w17", "HEAVY HOWITZER", "Long-range shell. Kicks you back.", ["32 damage / 5 second reload", "1150 range", "42 damage / 1150 speed / 44 energy", "52 damage / 1400 range / 1350 speed"]),
     info("w1", "MISSILE LAUNCHER", "Launch a forward missile.", ["Direct fire", "600 range", "Light guidance / 800 range", "Fast seeker / 1040 range"]),
-    info("w12", "REAR TORPEDO", "Fires aft at a pursuing ship.", ["Light guidance", "430 range", "510 range / tighter tracking", "14 damage / faster reload"]),
+    info("w12", "REAR TORPEDO", "Fires aft at a pursuing ship.", ["Light guidance", "430 range", "510 range / tighter tracking", "14 damage / 0.32 s reload"]),
     info("w11", "HOMING PLASMA", "Half damage in final 5 seconds.", ["Slow seeker", "Better steering", "8 s lifetime / more speed", "38 damage / tougher seeker"]),
     info("w4", "FRAG CANNON", "Tap to fire. Tap again to burst.", ["Eight radial shards", "220 shard range", "12 faster shards / 280 range", "Four shards split again"]),
-    info("w9", "PROXIMITY MINES", "Drop mines behind your ship.", ["Seven mines", "Wider blast / 32 damage", "Ten mines", "Pursuit / 250 unit leash"]),
-    info("w7", "SCATTER BATTERY", "A short cone of ballistic fire.", ["Six pellets", "420 range", "Nine pellets", "Twelve pellets / faster reload"]),
+    info("w9", "PROXIMITY MINES", "At cap, new mines pop the oldest.", ["Seven mines", "Wider blast / 32 damage", "Ten mines", "Pursuit / 250 unit leash"]),
+    info("w7", "SCATTER BATTERY", "Fires a cone of heavy pellets.", ["Six pellets", "420 range", "Nine pellets", "Twelve pellets / faster reload"]),
     info("w8", "FLAMETHROWER", "Hold to burn a short arc ahead.", ["Continuous flame", "154 range", "Wider cone / 73 damage per sec", "Burn for two extra seconds"]),
-    info("w15", "BATTERING RAM", "Close fast for a harder impact.", ["Extend and recoil", "108 reach", "34 damage / 75% guard for 0.5 s", "Pierce sectors / harder impacts"]),
-    info("a16", "POINT DEFENSE", "Zap shells, rocks and ships.", ["Manual pulse", "162 radius", "12 energy", "Double zap on heavy threats"]),
-    info("a11", "ENERGY SHIELD", "Hold to block. Half planet damage.", ["Up to 2 s on stock battery", "Up to 2.5 s on stock battery", "Up to 3.5 s on stock battery", "Reflect light rounds"]),
-    info("a7", "ENERGY RING", "A wave clears shots and hits hulls.", ["One pulse", "255 radius", "23 damage", "Second wave"]),
+    info("w15", "BATTERING RAM", "Drive into the target for damage.", ["2 damage at rest / recoil", "108 reach", "3 at rest / 75% guard for 0.5 s", "Pierce sectors / harder impacts"]),
+    info("a16", "POINT DEFENSE", "Zap shells, rocks and ships.", ["Manual pulse", "162 radius", "12 energy", "Double zap vs heavy shots"]),
+    info("a11", "ENERGY SHIELD", "Hold to block. Half planet damage.", ["Block weapons while powered", "Cheaper start and lower drain", "Reduced sustained drain", "Reflect light rounds"]),
+    info("a7", "REPULSOR DISCHARGE", "Breaks rocks and fading plasma.", ["8 damage / stops Disruptor", "255 radius", "12 damage per wave", "Second wave after 0.32 s"]),
     info("a3", "TRACTOR BEAM", "Hold to pull. Mass resists you.", ["1500 reach", "315 pull", "1750 reach", "410 pull / reduced drain"]),
-    info("a8", "CONTROL DISRUPTOR", "Shoot to spin the enemy ship.", ["Forced turn for four seconds", "Faster projectile", "850 range", "12 energy / faster shot"]),
-    info("a1", "CLOAKING", "Toggle. Firing breaks cover.", ["Partial cloak for 5 s", "Partial cloak for 9 s", "Partial while powered", "Complete while powered"]),
+    info("a8", "CONTROL DISRUPTOR", "Pierces shields. Repulsor stops it.", ["6 s spin / abilities disabled", "Faster projectile", "850 range", "12 energy / faster shot"]),
+    info("a1", "CLOAKING", "Toggle. Needs power. Firing reveals.", ["Faint flicker / 5 s limit", "Faint flicker / 9 s limit", "No time limit / still flickers", "No flicker / no time limit"]),
+    info("a12", "SELF-DESTRUCT", "Three taps sacrifice this ship.", ["75 damage / 175 radius", "200 radius", "225 radius", "255 radius"]),
+    info("a13", "OMNI THRUSTERS", "Hold to strafe. Drift is preserved.", ["Move in four directions / 5 per s", "Drain falls to 3 per second", "35% more thrust", "Twice the original thrust"]),
+    info("a14", "BATTERY SUPERCHARGE", "Drain to zero for faster recharge.", ["7 s lock / +25% regen for 60 s", "6 s lock / +25% regen for 60 s", "6 s lock / +35% regen for 75 s", "5 s lock / +40% regen for 90 s"]),
     info("s1", "MAXIMUM SPEED", "Raise your powered speed limit.", ["Speed +10%", "Speed +20%", "Speed +30%", "Speed +40%"]),
     info("s2", "ACCELERATION", "Reach cruising speed sooner.", ["Acceleration +15%", "Acceleration +30%", "Acceleration +45%", "Acceleration +60%"]),
     info("s3", "TURNING", "Raise your sustained turn rate.", ["Turning +10%", "Turning +20%", "Turning +30%", "Turning +40%"]),
@@ -73,8 +80,8 @@ impl Item {
     }
     pub fn kind(self) -> Kind {
         match self as u8 {
-            0..=13 => Kind::Weapon,
-            14..=19 => Kind::Ability,
+            0..=14 => Kind::Weapon,
+            15..=23 => Kind::Ability,
             _ => Kind::System,
         }
     }
@@ -94,9 +101,9 @@ impl Item {
 /// The items of a tab, in display order.
 pub fn list(tab: usize) -> &'static [Item] {
     match tab {
-        0 => &ALL[..14],
-        1 => &ALL[14..20],
-        _ => &ALL[20..],
+        0 => &ALL[..15],
+        1 => &ALL[15..24],
+        _ => &ALL[24..],
     }
 }
 
@@ -108,9 +115,9 @@ pub struct Faction {
 }
 pub static FACTIONS: [Faction; 4] = [
     Faction { name: "ASTRIFER", color: "#a6dcff", free: S7, cost: "-5% WEAPON DAMAGE" },
-    Faction { name: "ORTUS", color: "#ff9461", free: S4, cost: "+10% ABILITY COST" },
+    Faction { name: "ORTUS", color: "#ff9461", free: S4, cost: "-5% TURN RATE" },
     Faction { name: "YAHIIRI", color: "#b5ed62", free: S2, cost: "-5% HULL HP" },
-    Faction { name: "SHURZIX", color: "#dcacff", free: S5, cost: "-5% MAX SPEED" },
+    Faction { name: "SHURZIX", color: "#cb6cff", free: S5, cost: "-5% MAX SPEED" },
 ];
 
 /// What one item does at one level.
@@ -133,6 +140,9 @@ pub struct Spec {
     pub life: f64,
     pub duration: f64,
     pub force: f64,
+    /// Seconds without energy, and percent of faster recharge afterwards.
+    pub lock: f64,
+    pub bonus: f64,
     /// How much of the ship's own speed a shot keeps.
     pub inherit: f64,
     /// Which of the pilot's keys uses it.
@@ -142,8 +152,9 @@ pub struct Spec {
 pub fn spec(id: Item, l: u8, base: f64) -> Spec {
     let at = |a: [f64; 4]| a[l.clamp(1, 4) as usize - 1];
     let mut q = Spec {
-        id, l, e: 0.0, drain: 0.0, d: 0.0, r: 0.0, v: 0.0, c: 0.0, h: 1.0, g: 0.0, n: 1, z: 3.0, life: 0.0, duration: 0.0, force: 0.0, key: 0,
+        id, l, e: 0.0, drain: 0.0, d: 0.0, r: 0.0, v: 0.0, c: 0.0, h: 1.0, g: 0.0, n: 1, z: 3.0, life: 0.0, duration: 0.0, force: 0.0, lock: 0.0, bonus: 0.0, key: 0,
         inherit: match id {
+            W17 => 0.08,
             W1 => 0.1,
             W2 => 0.4,
             W6 | W7 | W14 => 0.75,
@@ -154,28 +165,36 @@ pub fn spec(id: Item, l: u8, base: f64) -> Spec {
     macro_rules! set { ($($k:ident = $v:expr),*) => {{ $(q.$k = $v;)* }} }
     match id {
         W1 => set!(e = 25.0, d = 18.0, r = at([400.0, 600.0, 800.0, 1040.0]), v = if l == 4 { 430.0 } else { 335.0 }, c = 0.45, h = 2.0, g = at([0.0, 0.0, 0.85, 2.6]), z = 5.0),
-        W2 => set!(e = 32.0, d = if l == 4 { 37.5 } else { 30.0 }, r = if l >= 3 { 440.0 } else { 360.0 }, v = if l >= 2 { 533.0 } else { 410.0 }, c = 0.53, h = 3.0, z = if l == 4 { 7.2 } else { 6.0 }),
+        W2 => set!(e = 32.0, d = if l == 4 { 42.0 } else { 33.0 }, r = if l >= 2 { 820.0 } else { 660.0 }, v = if l >= 3 { 800.0 } else { 615.0 }, c = 0.53, h = 3.0, z = if l == 4 { 7.2 } else { 6.0 }),
         W3 => set!(drain = 30.0, d = if l == 4 { 33.0 } else { 22.0 }, r = at([180.0, 210.0, 252.0, 252.0])),
         W4 => set!(e = 20.0, d = 12.0, r = 555.0, v = 340.0, c = 0.52, h = 2.0, z = 5.0, n = if l >= 3 { 12 } else { 8 }),
         W6 => set!(e = 8.0, d = 7.0, r = if l >= 3 { 465.0 } else { 330.0 }, v = 500.0, c = if l == 4 { 0.19 } else { 0.26 }, force = if l >= 2 { 3.7 } else { 2.35 }),
-        W7 => set!(e = 17.0, d = 4.0, r = if l >= 2 { 420.0 } else { 286.0 }, v = 535.0, c = if l == 4 { 0.4 } else { 0.5 }, n = at([6.0, 6.0, 9.0, 12.0]) as usize, z = 2.0),
+        W7 => set!(e = 17.0, d = 4.5, r = if l >= 2 { 420.0 } else { 286.0 }, v = 535.0, c = if l == 4 { 0.4 } else { 0.5 }, n = at([6.0, 6.0, 9.0, 12.0]) as usize, z = 2.4),
         W8 => set!(drain = 40.0, d = if l >= 3 { 73.0 } else { 54.0 }, r = if l >= 2 { 154.0 } else { 110.0 }),
         W9 => set!(e = 20.0, d = if l >= 2 { 32.0 } else { 24.0 }, r = if l >= 2 { 88.0 } else { 55.0 }, c = 0.75, z = 7.0, h = if l >= 3 { 3.0 } else { 2.0 }, n = if l >= 3 { 10 } else { 7 }),
-        W10 => set!(e = 30.0, d = at([48.0, 48.0, 63.0, 80.0]), r = 520.0, v = if l >= 3 { 495.0 } else { 385.0 }, c = 0.42, h = if l == 4 { 5.0 } else { 4.0 }, duration = if l >= 2 { 1.4 } else { 2.0 }),
+        W10 => set!(e = 30.0, d = at([60.0, 60.0, 95.0, 115.0]), r = if l >= 2 { 650.0 } else { 520.0 }, v = if l >= 2 { 495.0 } else { 385.0 }, c = 0.42, h = if l == 4 { 5.0 } else { 4.0 }, duration = at([7.0, 6.0, 5.0, 5.0]), z = at([12.0, 15.0, 15.0, 18.0])),
+        W17 => set!(e = if l >= 3 { 44.0 } else { 48.0 }, d = at([32.0, 32.0, 42.0, 52.0]), r = at([900.0, 1150.0, 1150.0, 1400.0]), v = at([950.0, 950.0, 1150.0, 1350.0]), c = 5.0, z = 5.0, h = 8.0),
         W11 => {
             set!(e = 36.0, d = if l == 4 { 38.0 } else { 27.0 }, life = if l >= 3 { 8.0 } else { 6.0 }, v = if l >= 3 { 190.0 } else { 150.0 }, c = 1.0, h = if l == 4 { 6.0 } else { 5.0 }, g = at([1.4, 1.7, 1.7, 2.3]), z = 9.0);
             q.r = q.life * q.v;
         }
         W12 => set!(e = 12.0, d = if l == 4 { 14.0 } else { 9.0 }, r = at([350.0, 430.0, 510.0, 510.0]), v = 370.0, c = if l == 4 { 0.32 } else { 0.42 }, h = 2.0, g = if l >= 3 { 1.95 } else { 1.0 }, z = 4.0),
-        W13 => set!(drain = 40.0, d = if l >= 3 { 54.0 } else { 38.0 }, r = if l >= 2 { 540.0 } else { 400.0 }),
+        W13 => set!(drain = 40.0, d = if l >= 3 { 54.0 } else { 38.0 }, r = if l >= 2 { 378.0 } else { 280.0 }),
         W14 => set!(e = if l >= 3 { 5.0 } else { 6.0 }, d = 2.75, v = if l >= 2 { 700.0 } else { 570.0 }, r = 540.0, c = if l == 4 { 0.078 } else { 0.108 }, z = 2.0, n = 2),
         W15 => set!(e = 20.0, d = if l >= 3 { 34.0 } else { 24.0 }, r = if l >= 2 { 108.0 } else { 72.0 }, c = 1.32),
         A16 => set!(e = if l >= 3 { 12.0 } else { 14.0 }, d = 4.0, r = if l >= 2 { 162.0 } else { 120.0 }, c = 0.17),
         A1 => set!(e = 12.0, drain = 6.0, c = 0.45, duration = at([5.0, 9.0, f64::INFINITY, f64::INFINITY])),
         A3 => set!(r = if l >= 3 { 1750.0 } else { 1500.0 }, force = at([210.0, 315.0, 315.0, 410.0]), drain = if l == 4 { 16.0 } else { 20.0 }),
-        A7 => set!(e = 33.0, d = if l >= 3 { 23.0 } else { 16.0 }, v = 200.0, c = 1.8, r = if l >= 2 { 255.0 } else { 175.0 }, n = if l == 4 { 2 } else { 1 }),
-        A8 => set!(e = if l == 4 { 12.0 } else { 15.0 }, r = if l >= 3 { 850.0 } else { 650.0 }, v = at([370.0, 510.0, 510.0, 600.0]), duration = 4.0, c = 2.2, z = 5.0),
-        A11 => set!(e = base * if l == 1 { 0.2 } else { 0.1 }, drain = base * at([0.4, 0.36, 0.9 / 3.5, 0.9 / 3.5]), c = 0.75),
+        A7 => set!(e = 33.0, d = if l >= 3 { 12.0 } else { 8.0 }, v = 200.0, c = 1.8, r = if l >= 2 { 255.0 } else { 175.0 }, n = if l == 4 { 2 } else { 1 }),
+        A8 => set!(e = if l == 4 { 12.0 } else { 15.0 }, r = if l >= 3 { 850.0 } else { 650.0 }, v = at([370.0, 510.0, 510.0, 600.0]), duration = 6.0, c = 2.2, z = 5.0),
+        A11 => {
+            // A bigger battery makes the shield only half as much dearer.
+            let base = 80.0 + (base - 80.0) * 0.5;
+            set!(e = base * if l == 1 { 0.2 } else { 0.1 }, drain = base * at([0.4, 0.36, 0.9 / 3.5, 0.9 / 3.5]), c = 0.75)
+        }
+        A12 => set!(d = 75.0, r = at([175.0, 200.0, 225.0, 255.0])),
+        A13 => set!(drain = if l == 1 { 5.0 } else { 3.0 }, force = at([1.0, 1.0, 1.35, 2.0])),
+        A14 => set!(lock = at([7.0, 6.0, 6.0, 5.0]), duration = at([60.0, 60.0, 75.0, 90.0]), bonus = at([25.0, 25.0, 35.0, 40.0])),
         _ => {}
     }
     q

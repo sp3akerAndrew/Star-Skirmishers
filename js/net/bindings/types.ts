@@ -39,6 +39,22 @@ export const Connection = __t.object("Connection", {
 });
 export type Connection = __Infer<typeof Connection>;
 
+export const DebugLog = __t.object("DebugLog", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  at: __t.timestamp(),
+  client: __t.string(),
+  version: __t.string(),
+  log: __t.string(),
+});
+export type DebugLog = __Infer<typeof DebugLog>;
+
+export const DebugSetting = __t.object("DebugSetting", {
+  id: __t.u8(),
+  level: __t.u8(),
+});
+export type DebugSetting = __Infer<typeof DebugSetting>;
+
 export const Destroyed = __t.object("Destroyed", {
   id: __t.u64(),
   matchId: __t.u64(),
@@ -139,6 +155,11 @@ export const FoeShip = __t.object("FoeShip", {
   angle: __t.f32(),
   thrust: __t.bool(),
   engine: __t.u8(),
+  jets: __t.u8(),
+  omni: __t.bool(),
+  drive: __t.i8(),
+  strafe: __t.i8(),
+  jammed: __t.bool(),
   wake: __t.f32(),
   jump: __t.f32(),
   charge: __t.f32(),
@@ -261,6 +282,11 @@ export const OwnShip = __t.object("OwnShip", {
   spin: __t.f32(),
   silent: __t.f32(),
   burn: __t.f32(),
+  immune: __t.f32(),
+  armed: __t.u8(),
+  lockTicks: __t.u16(),
+  boostTicks: __t.u16(),
+  boost: __t.u8(),
   rockBump: __t.f32(),
   bump: __t.f32(),
   flash: __t.f32(),
@@ -302,6 +328,25 @@ export const RenameShip = __t.object("RenameShip", {
 });
 export type RenameShip = __Infer<typeof RenameShip>;
 
+export const Report = __t.object("Report", {
+  id: __t.u64(),
+  at: __t.timestamp(),
+  get kind() {
+    return ReportKind;
+  },
+  text: __t.string(),
+  client: __t.string(),
+  version: __t.string(),
+});
+export type Report = __Infer<typeof Report>;
+
+// The tagged union or sum type for the algebraic type `ReportKind`.
+export const ReportKind = __t.enum("ReportKind", {
+  Bug: __t.unit(),
+  Suggestion: __t.unit(),
+});
+export type ReportKind = __Infer<typeof ReportKind>;
+
 export const Reserve = __t.object("Reserve", {
   slot: __t.u8(),
   hp: __t.f32(),
@@ -341,6 +386,15 @@ export const SellHull = __t.object("SellHull", {
 });
 export type SellHull = __Infer<typeof SellHull>;
 
+export const SentCount = __t.object("SentCount", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  player: __t.identity(),
+  reports: __t.u32(),
+  logs: __t.u32(),
+});
+export type SentCount = __Infer<typeof SentCount>;
+
 export const ServerInfo = __t.object("ServerInfo", {});
 export type ServerInfo = __Infer<typeof ServerInfo>;
 
@@ -356,6 +410,9 @@ export const Shot = __t.object("Shot", {
   life: __t.f32(),
   faded: __t.bool(),
   full: __t.bool(),
+  charge: __t.f32(),
+  chase: __t.bool(),
+  tough: __t.bool(),
   left: __t.f32(),
   guide: __t.f32(),
 });
@@ -363,6 +420,8 @@ export type Shot = __Infer<typeof Shot>;
 
 export const SightEvent = __t.object("SightEvent", {
   kind: __t.string(),
+  item: __t.string(),
+  charge: __t.option(__t.f32()),
   side: __t.u8(),
   own: __t.bool(),
   jumping: __t.bool(),
@@ -372,18 +431,7 @@ export const SightEvent = __t.object("SightEvent", {
 });
 export type SightEvent = __Infer<typeof SightEvent>;
 
-export const SimState = __t.object("SimState", {
-  matchId: __t.u64(),
-  step: __t.u32(),
-  json: __t.string(),
-  keys0: __t.u16(),
-  keys1: __t.u16(),
-  missed0: __t.u32(),
-  missed1: __t.u32(),
-});
-export type SimState = __Infer<typeof SimState>;
-
-export const Snapshot = __t.object("Snapshot", {
+export const Sighting = __t.object("Sighting", {
   player: __t.identity(),
   matchId: __t.u64(),
   step: __t.u32(),
@@ -422,8 +470,21 @@ export const Snapshot = __t.object("Snapshot", {
   get events() {
     return __t.array(SightEvent);
   },
+  foeSteerDir: __t.i8(),
+  foeSteerTime: __t.f32(),
 });
-export type Snapshot = __Infer<typeof Snapshot>;
+export type Sighting = __Infer<typeof Sighting>;
+
+export const SimState = __t.object("SimState", {
+  matchId: __t.u64(),
+  step: __t.u32(),
+  json: __t.string(),
+  keys0: __t.u16(),
+  keys1: __t.u16(),
+  missed0: __t.u32(),
+  missed1: __t.u32(),
+});
+export type SimState = __Infer<typeof SimState>;
 
 export const SwapKeys = __t.object("SwapKeys", {
   slot: __t.u8(),
@@ -433,6 +494,7 @@ export const SwapKeys = __t.object("SwapKeys", {
 export type SwapKeys = __Infer<typeof SwapKeys>;
 
 export const Wave = __t.object("Wave", {
+  item: __t.string(),
   side: __t.u8(),
   x: __t.f32(),
   y: __t.f32(),

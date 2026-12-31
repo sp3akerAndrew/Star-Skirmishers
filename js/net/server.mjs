@@ -31,7 +31,7 @@ export function connect({uri,database,token,onToken,onStatus,onChange}){
   return {
     match(){
       const m=first(db.myMatch)
-      return m&&{code:m.code,phase:lower(m.phase.tag),history:[...m.history],replaying:m.replaying,winner:m.winner,ending:m.ending&&lower(m.ending.tag)}
+      return m&&{code:m.code,phase:lower(m.phase.tag),history:[...m.history],winner:m.winner,ending:m.ending&&lower(m.ending.tag)}
     },
     seats:()=>[...db.mySeats.iter()].map(s=>({side:s.side,me:s.me,name:s.name,faction:s.faction,ready:s.ready,away:!!s.awayUntil})),
     fleet(){const f=first(db.myFleet);return f&&{base:JSON.parse(f.base),draft:JSON.parse(f.draft),lead:f.lead}},
@@ -40,5 +40,14 @@ export function connect({uri,database,token,onToken,onStatus,onChange}){
     close(){closed=true;conn.disconnect()}
   }
 }
+
+/** One call for a player who is not online. It rejects if the server refuses it or does not answer. */
+export const callOnce=({uri,database,token,onToken},reducer,args)=>new Promise((done,fail)=>{
+  let conn
+  const end=(settle,value)=>{clearTimeout(timer);settle(value);conn?.disconnect()},timer=setTimeout(()=>end(fail,Error('no answer')),10000)
+  conn=DbConnection.builder().withUri(uri).withDatabaseName(database).withToken(token??undefined)
+    .onConnect((c,_,value)=>{onToken(value);c.reducers[reducer](args).then(()=>end(done),e=>end(fail,e))})
+    .onConnectError((_,e)=>end(fail,e)).onDisconnect((_,e)=>end(fail,e??Error('disconnected'))).build()
+})
 
 const sight=row=>({...row,need:[...row.need],countdown:seconds(row.at,row.startsAt),sent:Number(row.at.microsSinceUnixEpoch)/1e6,foe:{...row.foe,tag:lower(row.foe.tag)}})

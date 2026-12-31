@@ -104,7 +104,7 @@ pub extern "C" fn game_new() {
     let is = |k: &str, other: bool| o[k].as_bool().unwrap_or(other);
     let opts = Options {
         planet: is("planet", true), moon: o["moon"].as_bool(), rocks: o["rocks"].as_u64().unwrap_or(ROCKS.into()) as u32, classic: is("classic", false),
-        practice: is("practice", false), invincible: is("invincible", false), infinite: is("infinite", false), respawn: is("respawn", false),
+        practice: is("practice", false), invincible: is("invincible", false), infinite: is("infinite", false), respawn: is("respawn", false), predict: false,
         behavior: match o["behavior"].as_str() {
             Some("evasive") => Behavior::Evasive,
             Some("aggressive") => Behavior::Aggressive,
@@ -153,6 +153,11 @@ pub extern "C" fn game_state() -> u64 {
     game(|g| {
         let mut v: Vec<f64> = Vec::new();
         let b = |x: bool| f64::from(u8::from(x));
+        let item = |i: Option<ShotKind>| match i {
+            Some(ShotKind::Shard) => 99.0,
+            Some(ShotKind::Item(i)) => f64::from(i as u8),
+            None => -1.0,
+        };
         v.extend([g.time, g.after.map_or(-1.0, f64::from), b(g.done), g.winner.map_or(-1.0, f64::from), f64::from(g.theme), f64::from(g.sky)]);
         v.push(g.need.iter().fold(0.0, |m, i| m + f64::from(1u32 << i)));
         v.extend([g.losses.len() as f64, f64::from(g.destroyed)]);
@@ -163,9 +168,12 @@ pub extern "C" fn game_state() -> u64 {
             v.extend([
                 f64::from(s.slot), s.hp, s.energy, s.x, s.y, s.vx, s.vy, s.angle, f64::from(s.steer_dir), s.steer_time, b(s.approach), b(s.locked), s.assist,
                 s.gain, s.wake, b(s.thrust), s.hold, s.rest, s.turret, s.jump, s.ram, b(s.ram_ready), s.guard, s.charge, s.contact, s.cloak, s.reveal,
-                f64::from(s.shield), b(s.barrier_on), s.spin, s.silent, s.immune, s.burn, s.rock_bump, s.bump, s.flash, s.hiss, s.hum, f64::from(s.shown),
+                f64::from(s.shield), b(s.barrier_on), s.spin, s.silent, s.immune, s.burn, s.rock_bump, s.bump, s.flash, s.hiss, f64::from(s.shown),
                 s.kill_slot.map_or(-1.0, f64::from), b(s.down), b(s.exited), f64::from(s.build.kills), f64::from(s.last),
+                f64::from(s.armed), b(s.scuttled), b(s.omni), f64::from(s.strafe), f64::from(s.drive), b(s.jets_on), f64::from(s.lock_ticks),
+                f64::from(s.boost_ticks), s.boost, s.block_flash, s.break_flash, s.major_flash, s.trail_hp, s.trail_until,
             ]);
+            v.extend(s.loops);
             v.extend(s.armor);
             v.extend(s.lit);
             v.extend(s.gear().iter().map(|q| s.cool[q.id as usize]));
@@ -180,18 +188,14 @@ pub extern "C" fn game_state() -> u64 {
         }
         v.push(g.shots.len() as f64);
         for p in &g.shots {
-            let id = match p.id {
-                ShotKind::Shard => 99.0,
-                ShotKind::Item(i) => f64::from(i as u8),
-            };
             v.extend([
-                id, f64::from(p.l), f64::from(p.owner), p.slot.map_or(-1.0, f64::from), p.x, p.y, p.vx, p.vy, p.r, p.age, p.life, p.remaining, p.hp, p.max,
-                p.dmg, p.power, p.guide, b(p.full), b(p.faded), b(p.split), b(p.mine.is_some_and(|m| m.parked)), b(p.mine.is_some_and(|m| m.chase)),
+                item(Some(p.id)), f64::from(p.l), f64::from(p.owner), p.slot.map_or(-1.0, f64::from), p.x, p.y, p.vx, p.vy, p.r, p.age, p.life, p.remaining, p.hp, p.max,
+                p.dmg, p.power, p.guide, p.charge.unwrap_or(-1.0), b(p.contact), b(p.faded), b(p.split), b(p.mine.is_some_and(|m| m.parked)), b(p.mine.is_some_and(|m| m.chase)),
             ]);
         }
         v.push(g.waves.len() as f64);
         for w in &g.waves {
-            v.extend([f64::from(w.owner), w.x, w.y, w.r, w.max, w.v, w.dmg, b(w.visual), w.struck.len() as f64]);
+            v.extend([f64::from(w.owner), w.x, w.y, w.r, w.max, w.v, w.dmg, b(w.visual), w.struck.len() as f64, item(w.item.map(ShotKind::Item))]);
         }
         v.push(g.lines.len() as f64);
         for l in &g.lines {
@@ -199,7 +203,7 @@ pub extern "C" fn game_state() -> u64 {
         }
         v.push(g.events.len() as f64);
         for e in &g.events {
-            v.extend([e.cue as u8 as f64, e.x, e.y, f64::from(e.team), e.ship.map_or(-1.0, |s| f64::from(g.pilots[s].team))]);
+            v.extend([e.cue as u8 as f64, e.x, e.y, f64::from(e.team), e.ship.map_or(-1.0, |s| f64::from(g.pilots[s].team)), item(e.item), e.charge.unwrap_or(-1.0)]);
         }
         out(v.iter().flat_map(|x| x.to_le_bytes()).collect())
     })

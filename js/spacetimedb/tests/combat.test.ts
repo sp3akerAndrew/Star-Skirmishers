@@ -12,7 +12,7 @@ import { autopilot } from '../../src/cpu.mjs';
 const player = (name: string, connection: bigint) =>
   TestAuth.fromJwtPayload(JSON.stringify({ iss: 'test', sub: name }), new ConnectionId(connection));
 const ann = player('ann', 1n), bob = player('bob', 2n), pilots = [ann, bob];
-const JUMP = 1 << 9, THRUST = 1, LEFT = 1 << 1, WEAPON = 1 << 3, ABILITY = 1 << 7;
+const JUMP = 1 << 9, THRUST = 1, LEFT = 1 << 1, RIGHT = 1 << 2, WEAPON = 1 << 3, ABILITY = 1 << 7;
 
 let test: ReturnType<typeof createModuleTestHarness<typeof spacetimedb.schemaType>>;
 const call = (p: TestAuth, reducer: any, args: object = {}) => test.withReducerTx(p, (ctx: any) => reducer(ctx, args));
@@ -62,7 +62,7 @@ const begin = (a = [...ship(0, 0, 'w1'), ...ship(1, 0, 'w1')], b = a) => {
   call(ann, server.submitFleet, { edits: a, lead: 0 });
   call(bob, server.submitFleet, { edits: b, lead: 0 });
 };
-const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.snapshot, test.db.destroyed, test.db.fightTimer] as any[];
+const fightTables = () => [test.db.fight, test.db.simState, test.db.pilotInput, test.db.sighting, test.db.destroyed, test.db.fightTimer] as any[];
 
 beforeEach(() => {
   test = createModuleTestHarness(spacetimedb, server) as any;
@@ -104,8 +104,7 @@ it('plays whole fights exactly like the local game, even when module memory is l
   }
   expect(local.done).toBe(true);
   expect(replaced).toBeGreaterThan(0);
-  expect(local.winner).toBeGreaterThanOrEqual(0);
-  expect([...view(ann, server.myMatch).history]).toEqual([local.winner]);
+  expect([...view(ann, server.myMatch).history]).toEqual([local.winner < 0 ? 2 : local.winner]);
   expect(pilots.map(p => fleet(p).ships.map(s => s?.kills))).toEqual(local.teams.map(f => f.map(s => s?.build.kills)));
   for (const table of fightTables()) expect(table.count()).toBe(0n);
 }, 60_000);
@@ -141,7 +140,7 @@ it('uses keys at their step, holds late ones for 250 ms and refuses bad ones', (
   send(ann, 0, [THRUST]);
   steps(4);
   expect(sight(ann).me.keys).toBe(6);
-  expect(() => send(ann, fight().step, [1 << 11])).toThrow('NO SUCH KEY');
+  expect(() => send(ann, fight().step, [1 << KEY_COUNT])).toThrow('NO SUCH KEY');
   expect(() => send(ann, fight().step, [])).toThrow('OUT OF RANGE');
   expect(() => send(ann, fight().step, Array(61).fill(0))).toThrow('OUT OF RANGE');
   expect(() => send(ann, fight().step + 241, [0])).toThrow('OUT OF RANGE');
@@ -244,7 +243,7 @@ it('stops for replacements until every player who needs one has chosen', () => {
   expect(sight(ann).reserves.map((s: any) => s.slot)).toEqual([0]);
 });
 
-it('replays the skirmish after mutual destruction', () => {
+it('ends a skirmish in a tie after mutual destruction', () => {
   begin(ship(0, 0, 'w1'));
   rig(save => { for (const team of save.teams) team[0].hp = 0; });
   steps(4);
@@ -253,8 +252,8 @@ it('replays the skirmish after mutual destruction', () => {
   expect(phase()).toBe('fight');
   steps(4);
   send(ann, 360, [THRUST]);
-  expect(phase()).toBe('design');
-  expect(view(ann, server.myMatch).replaying).toBe(true);
+  expect(phase()).toBe('results');
+  expect([...view(ann, server.myMatch).history]).toEqual([2]);
   expect(fleet(ann).ships[0]!.kills).toBe(1);
   for (const table of fightTables()) expect(table.count()).toBe(0n);
 });
@@ -287,13 +286,29 @@ it('shows the stage of enemy damage, but not the HP behind it', () => {
   }
 });
 
+it('tells which way the enemy turns, and for how long', () => {
+  begin();
+  steps(4);
+  expect(sight(bob).foeSteerDir).toBe(0);
+  for (const [key, direction] of [[RIGHT, 1], [LEFT, -1]] as const) {
+    hold(ann, key, 8);
+    steps(8);
+    const { foeSteerDir, foeSteerTime } = sight(bob), { me } = sight(ann);
+    expect(foeSteerDir).toBe(direction);
+    expect(foeSteerTime).toBeGreaterThan(0);
+    expect([foeSteerDir, foeSteerTime]).toEqual([me.steerDir, me.steerTime]);
+  }
+});
+
 it('hides a cloaked ship except while it flickers, or always at level four', () => {
   begin(ship(0, 0, 'w1', 'a1'));
   hold(ann, ABILITY, 4);
   steps(4);
+  hold(ann, LEFT, 180);
   const seen = new Set<string>();
   for (let i = 0; i < 40; i++) {
-    const { foe, events } = sight(bob);
+    const { foe, events, foeSteerDir, foeSteerTime } = sight(bob);
+    expect([foeSteerDir, foeSteerTime]).toEqual([0, 0]);
     seen.add(foe.tag);
     if (foe.tag === 'flicker') expect(Object.keys(foe.value).sort()).toEqual(['angle', 'hull', 'x', 'y']);
     if (foe.tag !== 'visible') for (const e of events) if (e.side === 0) expect(e.place).toBeUndefined();

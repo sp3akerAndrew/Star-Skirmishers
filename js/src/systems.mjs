@@ -16,31 +16,70 @@ function noiseSound(freq,duration,level,delay=0,end=75){
   source.connect(filter);filter.connect(amp);amp.connect(audio.destination)
   source.start(t,Math.random()*.5);source.stop(t+duration)
 }
+// The recorded sounds, decoded in the background so that the first shot does not hold up the picture.
+const soundFX=new Map(),recentFX=new Map()
+let fxBus
+function loadSounds(){
+  // Effects have a compressor of their own, so that shots stay sharp when many sound at once.
+  fxBus=audio.createDynamicsCompressor()
+  fxBus.threshold.value=-12;fxBus.ratio.value=5;fxBus.attack.value=.002;fxBus.release.value=.145
+  fxBus.connect(audio.destination)
+  const left=Object.keys(soundBank)
+  const next=()=>{
+    const name=left.shift()
+    if(!name)return
+    const text=atob(soundBank[name]),bytes=new Uint8Array(text.length)
+    for(let i=0;i<bytes.length;i++)bytes[i]=text.charCodeAt(i)
+    delete soundBank[name]
+    audio.decodeAudioData(bytes.buffer).then(sound=>soundFX.set(name,sound)).catch(e=>console.warn('SOUND',name,e)).then(()=>setTimeout(next))
+  }
+  next()
+}
+const crowded=new Set(['sector','barrier','break'])
+function sampleFX(name,level=1,pitch=1){
+  if(!audio||!soundOn||!prefs.sound||!soundFX.has(name))return
+  const now=audio.currentTime
+  if(now-(recentFX.get(name)??-1)<(crowded.has(name)?.095:.019))return
+  recentFX.set(name,now)
+  const source=audio.createBufferSource(),volume=audio.createGain()
+  source.buffer=soundFX.get(name)
+  source.playbackRate.value=pitch*(.977+Math.random()*.046)
+  volume.gain.value=level*prefs.sound*.008
+  source.connect(volume);volume.connect(fxBus);source.start()
+}
+// Weapons with a sound of their own for a hit.
+const hitSounds=new Set(Object.keys(soundBank).filter(name=>name.endsWith('hit')))
 function effects(){
   for(const e of game.events){
     const s=e.ship,k=e.kind
     if(k==='aftermath'){window.onSkirmishAftermath?.(3);continue} // Optional composer cue
-    if(k==='charged'){tone(410,1160,.22,.045,'sine');continue}
+    if(k==='fire'||k==='windup'||k==='full'||k==='charged'||k==='release'||k==='disrupt'||k==='uncloak'){
+      if(e.chargeFraction!=null)sampleFX(k==='fire'?e.item:k,.44+.56*e.chargeFraction,k==='full'?1:1.24-.28*e.chargeFraction)
+      else sampleFX(k==='fire'?e.item:k)
+      if(k==='fire'&&e.item==='w17'&&prefs.shake)rumble=Math.max(rumble,.16)
+      continue
+    }
+    if(k==='scuttle'){sampleFX('w17hit',.82,.71);continue}
     if(k==='warp'){
       tone(70,480,s?.jump>1?4.6:.58,.07,'sine')
       noiseSound(2100,.54,.13)
       if(s?.jump&&s.jump<1)bursts.push({...e,left:1,ring:true})
       continue
     }
-    if(k==='twins'){noiseSound(5600,.057,.18,0,400);noiseSound(1330,.08,.1,.015,130);continue}
-    if(k==='plasma'){tone(790,103,.62,.07,'sawtooth');tone(398,740,.21,.03,'sine');noiseSound(1410,.3,.08);continue}
-    if(k==='rocket'){
-      noiseSound(4700,.12,.29);noiseSound(2300,1.02,.19,.06,420);tone(110,48,.44,.044);continue
+    if(k==='assist'){noiseSound(670,.58,.27,0,1670);continue}
+    if(k==='detonate'||k==='blast'){
+      const big=['w17','w9','w1','w10','w12'].includes(e.item)
+      if(k==='detonate')sampleFX(hitSounds.has(e.item+'hit')?e.item+'hit':'rock',.89*(.42+.58*(e.chargeFraction??1)))
+      bursts.push({...e,left:.38,impact:true,size:big?19:e.item==='w4'?12:9})
+      for(let j=0;j<(big?17:9);j++){
+        const a=Math.random()*TAU,v=32+Math.random()*119
+        particles.push({x:e.x,y:e.y,vx:v*Math.cos(a),vy:v*Math.sin(a),r:Math.random()*1.5+1,color:j%4===0?white:j%2?gold:orange,left:.08+Math.random()*.3})
+      }
+      continue
     }
-    if(k==='assist'){tone(101,480,.64,.05,'sine');continue}
-    if(k==='pop'){noiseSound(4400,.115,.17);tone(131,37,.085,.047);continue}
-    if(k==='boom'){noiseSound(1600,.47,.34);tone(165,33,.37,.095);continue}
-    if(k==='hum'){noiseSound(860,.19,.07);tone(140,98,.18,.028);continue}
     if(k==='kill'){
       const m=s.cfg.m
-      noiseSound(7200,.21,.44);tone(142,32,.85,.28,'sine')
-      noiseSound(830,1.2,.83,.02);noiseSound(330,2.24,.9,.13)
-      noiseSound(1800,.68,.29,.18);noiseSound(630,1.15,.22,.37)
+      sampleFX('wreck',1.08,clamp(1.19-m*.14,.78,1.1))
       rumble=prefs.shake?.32:0
       bursts.push({...e,left:1.4,m})
       const colors=[gold,red,paper,'#aa7955']
@@ -54,13 +93,12 @@ function effects(){
       }
       continue
     }
-    if(k==='shield'){noiseSound(560,.33,.35);tone(133,47,.14,.09)}
-    else if(k==='crack')noiseSound(7600,.38,.39)
-    else if(k==='spark')noiseSound(2700,.1,.076)
-    else {noiseSound(3600,.25,.2);noiseSound(760,.26,.24,.04)}
+    const impact=({shield:'sector',barrier:'barrier',crack:'break',shatter:'rock',spark:'w14hit'})[k]
+    if(k==='hit'&&e.chargeFraction!=null)sampleFX('w10hit',.42+.58*e.chargeFraction,1.22-.27*e.chargeFraction)
+    else sampleFX(impact||(hitSounds.has(e.item+'hit')?e.item+'hit':'crash'),k==='spark'?.48:k==='shield'||k==='barrier'?.68:k==='crack'?.75:1)
     for(let j=0;j<(k==='shatter'?24:7);j++){
       const a=Math.random()*TAU,v=Math.random()*87
-      particles.push({x:e.x,y:e.y,vx:v*Math.cos(a),vy:v*Math.sin(a),r:2,color:k==='shield'?ice:j%2?gold:red,left:.08+Math.random()*.26})
+      particles.push({x:e.x,y:e.y,vx:v*Math.cos(a),vy:v*Math.sin(a),r:2,color:k==='shield'||k==='barrier'?ice:j%2?gold:red,left:.08+Math.random()*.26})
     }
   }
   game.events.length=0
@@ -72,7 +110,12 @@ function burstArt(sec){
     if(b.left<=0)continue
     const [x,y]=point(b),u=1.4-b.left,z=camera.z
     ctx.globalAlpha=Math.min(1,b.left*2)
-    if(b.ring){circle(x,y,b.left*45,ice);star(x,y,12*b.left,white)}
+    if(b.impact){
+      const t=1-b.left/.38,r=b.size*Math.max(.43,z)
+      circle(x,y,r*(.4+t),t<.55?gold:orange)
+      circle(x,y,r*.92*Math.sin(Math.PI*Math.sqrt(t)),red,true)
+      if(t<.6)circle(x,y,r*(1-t/.6),t<.18?white:gold,true)
+    }else if(b.ring){circle(x,y,b.left*45,ice);star(x,y,12*b.left,white)}
     else{
       const r=(25+10*b.m)*z
       for(let j=0;j<7;j++){
@@ -114,6 +157,17 @@ function skyArt(g){
   }
   ctx.restore()
 }
+function mineMeter(gear,deployed,y){
+  const left=Math.max(0,gear.n-deployed)
+  const color=left===0?red:left<=2?gold:jade
+  rect(547,y,87,18,'#060e19')
+  label('MINES LEFT',549,y+2,white,1,'left')
+  label(String(left),632,y+2,color,2,'right')
+  for(let j=0;j<gear.n;j++){
+    const x=Math.floor(j*60/gear.n),end=Math.floor((j+1)*60/gear.n)
+    rect(549+x,y+12,end-x-1,4,j<left?color:'#354153')
+  }
+}
 function cockpit(g){
   rect(540,0,100,360,'#070c16');rect(540,0,1,360,edge)
   const sand=g.opts.practice
@@ -125,30 +179,55 @@ function cockpit(g){
     if(!sand)label(String(result(record,matchLen).score[i]),632,y+6,white,1,'right')
     if(bot){
       if(!hidden(s)){hullArt(s.id,faction[1],591,y+67,57);label(shipTitle(s.build),590,y+113,c)}
-      else label('SIGNAL LOST',590,y+75,dim)
+      else label('VISION LOST',590,y+75,dim)
       continue
     }
-    const meter=(name,Y,max,current,color)=>{
-      label(name,548,Y,white,1,'left')
-      for(let j=0;j<Math.ceil(max/4);j++){
-        const x=571+j+(name==='BAT'?Math.floor(j/4):0)
-        rect(x,Y+(name==='HP'?2:0),1,name==='HP'?4:7,j*4<current?color:'#364457')
-      }
+    const fraction=clamp(s.hp/s.cfg.hp,0,1)
+    const warn=s.breakFlash?gold:s.blockFlash?'#51bdff':fraction<.15?red:fraction<.30?orange:'#65ed71'
+    const healthY=y+18
+    label('HP',548,healthY,s.majorFlash?red:white,1,'left')
+    const trail=Math.max(0,(s.trailUntil||0)-g.time)
+    const ghost=s.hp+Math.max(0,(s.trailHP||0)-s.hp)*Math.min(1,trail/.48)
+    if(s.majorFlash&&Math.sin(s.majorFlash*38)>0)rect(569,healthY-1,65,9,white)
+    for(let j=0;j<62;j++){
+      const units=j*s.cfg.hp/62,prev=(j-1)*s.cfg.hp/62
+      const notch=j&&Math.floor(units/10)!==Math.floor(prev/10)
+      rect(571+j,healthY,1,7,units<s.hp?warn:units<ghost?white:'#354153')
+      if(notch)rect(571+j,healthY,1,4,dark)
     }
-    meter('HP',y+18,s.cfg.hp,s.hp,'#65ed71')
-    meter('BAT',y+28,s.cfg.bat,s.energy,'#ff493a')
-    shieldDial(s,562,y+54,13)
+    label('BAT',548,y+28,white,1,'left')
+    for(let j=0;j<Math.ceil(s.cfg.bat/4);j++)
+      rect(571+j+Math.floor(j/4),y+28,1,7,j*4<s.energy?'#ff493a':'#364457')
     const mines=s.gear.find(q=>q.id==='w9')
-    const available=mines?Math.max(0,mines.n-g.shots.filter(p=>p.owner===i&&p.id==='w9'&&!p.dead).length):0
-    label(mines?'FREE '+available:s.build.kills+' KILLS',582,y+43,gold,1,'left')
-    label(s.hp<=0?'LOST':s.jump?'IN JUMP':s.cloak?'CLOAK':s.shield?'BARRIER':s.charge>=1?'CHARGED':s.rest?'FIRING':g.reserves(i).length?'JUMP '+binding(i,9).slice(0,3):'READY',582,y+56,ice,1,'left')
+    const deployed=mines?activeMines(g.shots,s.team).length:0
+    if(mines)mineMeter(mines,deployed,y+37)
+    shieldDial(s,562,y+(mines?67:54),mines?11:13)
+    label(s.build.kills+' KILLS',582,y+(mines?57:43),gold,1,'left')
+    label(s.hp<=0?'LOST':s.jump?'IN JUMP':s.spin?'JAM '+Math.ceil(s.spin):s.cloak?'CLOAK':s.shield?'BARRIER':s.charge>=1?'CHARGED':s.rest?'FIRING':g.reserves(i).length?'JUMP '+binding(i,9).slice(0,3):'READY',582,y+(mines?69:56),ice,1,'left')
     s.gear.forEach((q,j)=>{
-      const pos=y+71+9*j,col=(s.cool[q.id]||s.energy<q.e)?'#858ca1':q.id[0]==='w'?white:ice
-      label(binding(i,q.key).slice(0,4),549,pos,gold,1,'left')
-      label(shortName(q.id).slice(0,10),632,pos,col,1,'right')
+      const pos=y+(mines?80+8*j:71+9*j),col=s.spin&&q.id[0]==='a'?red:(s.cool[q.id]||s.energy<q.e)?'#858ca1':q.id[0]==='w'?white:ice
+      label(s.spin&&q.id[0]==='a'?'OFF':binding(i,q.key).slice(0,4),549,pos,gold,1,'left')
+      // A reserve with a smaller launcher may inherit more mines than it can lay.
+      const over=q===mines&&deployed>q.n
+      let name=over?'MINES '+deployed+'/'+q.n:shortName(q.id).slice(0,10)
+      if(q.id==='a12'){
+        label('SD',578,pos,s.armed?red:ice,1,'left')
+        for(let n=0;n<3;n++){
+          const x=600+n*12,ink=n<s.armed?'#ff3326':'#5bfb80'
+          rect(x-1,pos-1,10,9,'#1c324b');rect(x,pos,8,7,ink)
+          rect(x+1,pos+1,4,1,white)
+        }
+        return
+      }
+      if(q.id==='a13'&&s.omni)name='OMNI ON'
+      if(q.id==='a14'){
+        if(s.lockTicks)name='DRAIN '+Math.ceil(s.lockTicks/120)+'S'
+        else if(s.boostTicks)name='+'+s.boost+'% '+Math.ceil(s.boostTicks/120)+'S'
+      }
+      label(name,632,pos,over?gold:q.id==='a14'&&s.lockTicks?red:q.id==='a14'&&s.boostTicks||q.id==='a13'&&s.omni?jade:col,1,'right')
     })
-    label(shipTitle(s.build),590,y+(sand?258:135),c)
-    if(sand){label('KILLS '+(g.destroyed||0),590,295,gold);label('ESC  REFIT',590,306,ice)}
+    if(!sand||s.gear.length<23)label(shipTitle(s.build),590,y+(sand?264:mines?136:135),c)
+    if(sand){label('ESC  REFIT',590,303,ice)}
   }
   label(mode==='online'?'MENU':'PAUSE',590,330,dim)
 }

@@ -67,7 +67,7 @@ impl Ship {
         if level == 1 && self.gift() == Some(item) {
             return 0;
         }
-        i32::from(level) * if self.fac == Some(1) && item.kind() == Kind::Ability { 110 } else { 100 }
+        i32::from(level) * 100
     }
     fn total(&self, levels: &Levels) -> i32 {
         levels.iter().map(|(item, l)| (1..=l).map(|j| self.price(item, j)).sum::<i32>()).sum()
@@ -216,7 +216,10 @@ pub fn extra_mass(item: Item, l: u8) -> i32 {
         W2 | W10 | W11 | W15 => 9,
         A16 | A8 => 8,
         A1 | A7 => 10,
-        A3 | A11 => 12,
+        A11 => 12,
+        A13 => 8,
+        A3 | A14 => 30,
+        W17 => 50,
         _ => 5,
     };
     first + l - 1
@@ -250,8 +253,8 @@ impl Stats {
             load,
             base: h.battery,
             v: h.v * (1.0 + 0.1 * level(S1)) * (1.0 - 0.003 * load) * is(3, 0.95),
-            a: h.a * (1.0 + 0.15 * level(S2)) * (1.0 - 0.005 * load),
-            r: h.r * (1.0 + 0.1 * level(S3)) * (1.0 - 0.002 * load),
+            a: h.a * (1.0 + 0.15 * level(S2)) * 0.1f64.max(1.0 - 0.005 * load),
+            r: h.r * (1.0 + 0.1 * level(S3)) * (1.0 - 0.002 * load) * is(1, 0.95),
             m: h.m * (1.0 + load / 100.0),
             w: h.w,
             h: h.h,
@@ -265,12 +268,15 @@ impl Stats {
     }
 }
 
-/// Credits for the next skirmish. `history` holds the winner of each one so far.
+/// In a history of winners, a skirmish that nobody won.
+pub const TIE: u8 = 2;
+
+/// Credits for the next skirmish. `history` holds the winner of each one so far. A tie breaks a streak.
 pub fn income(history: &[u8], i: u8) -> i32 {
     match history {
         [] => 1000,
         [.., last] if *last != i => 1000,
-        [_] => 1100,
+        [_] | [.., TIE, _] => 1100,
         [.., before, _] => if *before == i { 1050 } else { 1200 },
     }
 }
@@ -280,24 +286,29 @@ pub struct Standing {
     pub score: [u32; 2],
     pub winner: Option<u8>,
     pub complete: bool,
+    /// Skirmishes that somebody won. Ties don't use up the match.
+    pub played: usize,
     /// The match was decided just now, but there are skirmishes left.
     pub offer: bool,
 }
 pub fn standing(history: &[u8], n: usize) -> Standing {
     let (mut score, mut winner, mut won_at) = ([0; 2], None, 0);
-    for (k, &i) in history.iter().enumerate() {
+    let mut played = 0;
+    for &i in history.iter().filter(|&&i| i != TIE) {
+        played += 1;
         score[i as usize] += 1;
         if winner.is_none() && score[i as usize] as usize == result_goal(n) {
             winner = Some(i);
-            won_at = k + 1;
+            won_at = played;
         }
     }
-    Standing { score, winner, complete: history.len() >= n, offer: won_at > 0 && won_at == history.len() && won_at < n }
+    Standing { score, winner, played, complete: played >= n, offer: won_at > 0 && won_at == played && won_at < n }
 }
 
 /// Hull and preferred purchases, with each plan subject to the normal rules.
 type Plan = (u8, &'static str);
-const STRATEGIES: [Plan; 12] = [
+pub const STYLES: usize = 16;
+const STRATEGIES: [Plan; STYLES] = [
     (0, "w1 w1 w1 w14 s1 s6 s7 w1 s1 s2 s5 s6 w1"),
     (2, "w2 w15 s7 s4 s2 w2 s6 w15 w15 w15 a11 s5 w7 s1"),
     (1, "w2 w9 a16 s7 s4 s6 w3 s5 a3 w2 w3 s7 s6 a11"),
@@ -310,6 +321,10 @@ const STRATEGIES: [Plan; 12] = [
     (2, "w4 w4 w4 w6 s7 a8 s4 w4 s2 s6 w6 w6"),
     (1, "w10 w10 w10 a16 w6 s7 s6 s5 s3 w10 w10 a7"),
     (0, "w8 w8 a1 s1 s2 w8 s7 s4 w8 w8 w6 s6"),
+    (2, "w17 s5 s6 w17 s2 w14 w17 s5 s7 s6 w17"),
+    (2, "w2 a13 s6 w2 a13 s2 w2 w14 a13 s6 a13"),
+    (0, "w7 w7 a12 s1 s2 w7 s6 a12 s4 a12 w14"),
+    (1, "w2 w9 a14 s5 s6 w2 a14 s4 a14 s2 a14"),
 ];
 
 /// What the computer knows about its opponent from earlier skirmishes.
@@ -351,6 +366,9 @@ fn new_ship(f: &mut Fleet, (id, seq): Plan, seen: Seen, skill: u8) -> bool {
         if seen.has(A1) {
             f.change_level(i, W9, true);
         }
+        if seen.has(A8) {
+            f.change_level(i, A7, true);
+        }
         if seen.has(W2) {
             f.change_level(i, A11, true);
         }
@@ -368,7 +386,7 @@ pub fn build_cpu(f: &mut Fleet, style: usize, round: usize, seen: Seen, skill: u
     if counter && f.cash >= 350 && f.count() < f.ships.len() {
         new_ship(f, counter_plan, seen, skill);
     } else if (round > 1 || style == 4) && f.count() < round.max(2) {
-        let plan = STRATEGIES[(style + f.count() * 5) % 12];
+        let plan = STRATEGIES[(style + f.count() * 5) % STYLES];
         new_ship(f, plan, seen, skill);
     }
     for _ in 0..4 {
@@ -389,7 +407,7 @@ pub fn build_cpu(f: &mut Fleet, style: usize, round: usize, seen: Seen, skill: u
         }
     }
     while f.cash >= 350 && f.count() < f.ships.len() {
-        let plan = STRATEGIES[(style + 5 * f.count()) % 12];
+        let plan = STRATEGIES[(style + 5 * f.count()) % STYLES];
         if !new_ship(f, plan, seen, skill) {
             break;
         }

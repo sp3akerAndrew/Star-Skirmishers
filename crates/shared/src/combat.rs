@@ -22,6 +22,7 @@ pub const THRUST: u8 = 0;
 pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
 pub const JUMP: u8 = 9;
+pub const REVERSE: u8 = 11;
 pub fn down(keys: Keys, k: u8) -> bool {
     keys >> k & 1 != 0
 }
@@ -86,7 +87,29 @@ pub struct Pilot {
     pub bump: f64,
     pub flash: f64,
     pub hiss: f64,
-    pub hum: f64,
+    /// Until when the sound of each held item goes on: W3, W8, W13 and A3.
+    pub loops: [f64; 4],
+    /// Taps on the self-destruct, and whether it went off.
+    pub armed: u8,
+    pub scuttled: bool,
+    /// The omni thrusters: held, and which way they push now.
+    pub omni: bool,
+    pub strafe: i8,
+    pub drive: i8,
+    pub jets_on: bool,
+    /// The supercharge: steps without energy, then steps of faster recharge and by how many percent.
+    pub lock_ticks: u32,
+    pub boost_ticks: u32,
+    pub boost: f64,
+    /// For the health bar: a blocked hit, a lost sector, a heavy hit, and the HP before the last hits.
+    pub block_flash: f64,
+    pub break_flash: f64,
+    pub major_flash: f64,
+    pub trail_hp: f64,
+    pub trail_until: f64,
+    /// HP when the step began.
+    #[serde(skip)]
+    hp_before: f64,
     /// Bits of the items used so far.
     pub shown: u32,
     pub kill_slot: Option<u8>,
@@ -122,8 +145,10 @@ impl Pilot {
             approach: false, locked: false, assist: 0.0, gain: 0.0, wake: 0.0, thrust: false, cool: [0.0; ITEMS], last: 0,
             hold: 0.0, rest: 0.0, turret: 0.0, jump: 0.0, ram: 0.0, ram_ready: false, guard: 0.0, charge: 0.0, contact: 0.0,
             cloak: 0.0, reveal: 0.0, shield: 0, barrier_on: false, spin: 0.0, silent: 0.0, immune: 0.0, burn: 0.0, igniter: None,
-            rock_bump: 0.0, bump: 0.0, flash: 0.0, hiss: 0.0, hum: 0.0, shown: 0, kill_slot: None, down: false, exited: false,
+            rock_bump: 0.0, bump: 0.0, flash: 0.0, hiss: 0.0, loops: [0.0; 4], shown: 0, kill_slot: None, down: false, exited: false,
             dummy: false, moving: false, invincible: false, respawn_at: 0.0, brain: None,
+            armed: 0, scuttled: false, omni: false, strafe: 0, drive: 0, jets_on: false, lock_ticks: 0, boost_ticks: 0, boost: 0.0,
+            block_flash: 0.0, break_flash: 0.0, major_flash: 0.0, trail_hp: 0.0, trail_until: 0.0, hp_before: 0.0,
         }
     }
     pub fn cfg(&self) -> &Stats {
@@ -271,8 +296,8 @@ impl Fit {
     fn of(b: &Ship) -> Fit {
         let cfg = b.stats();
         // Slots beyond the standard ones exist only in the sandbox and use spare keys.
-        let weapons = b.w.iter().enumerate().map(|(i, k)| (k, if i < 4 { i + 3 } else { i + 7 }));
-        let abilities = b.a.iter().enumerate().map(|(i, k)| (k, if i < 2 { i + 7 } else if i == 2 { 10 } else { i + 18 }));
+        let weapons = b.w.iter().enumerate().map(|(i, k)| (k, if i < 4 { i + 3 } else { i + 8 }));
+        let abilities = b.a.iter().enumerate().map(|(i, k)| (k, if i < 2 { i + 7 } else if i == 2 { 10 } else { i + 20 }));
         let gear = weapons.chain(abilities).map(|(k, key)| Spec { key: key as u8, ..spec(*k, b.levels[*k], cfg.base) }).collect();
         Fit { cfg, gear }
     }
@@ -343,8 +368,12 @@ pub struct Shot {
     pub power: f64,
     pub guide: f64,
     pub dead: bool,
-    /// A fully charged bolt.
-    pub full: bool,
+    /// How far a bolt was charged, up to 1.
+    pub charge: Option<f64>,
+    /// Set when a shell or fragment bursts on a ship.
+    pub contact: bool,
+    /// Tells shots apart.
+    pub serial: u32,
     /// Plasma that has lost half its strength.
     pub faded: bool,
     /// A fragment that bursts once more.
@@ -362,6 +391,10 @@ impl Shot {
     pub fn at(&self) -> Point {
         at(self.x, self.y)
     }
+    /// Fusion bolts burn through these.
+    fn light(&self) -> bool {
+        matches!(self.id, ShotKind::Shard | ShotKind::Item(W14 | W7 | W6))
+    }
     pub fn is(&self, id: Item) -> bool {
         self.id == ShotKind::Item(id)
     }
@@ -374,7 +407,7 @@ impl Shot {
     pub fn new(id: ShotKind, owner: u8, x: f64, y: f64, vx: f64, vy: f64) -> Shot {
         Shot {
             id, owner, x, y, vx, vy, l: 1, slot: None, r: 3.0, age: 0.0, life: 5.0, remaining: 0.0, hp: 1.0, max: 1.0, dmg: 0.0, power: 1.0,
-            guide: 0.0, dead: false, full: false, faded: false, split: false, mine: None,
+            guide: 0.0, dead: false, charge: None, contact: false, serial: 0, faded: false, split: false, mine: None,
         }
     }
 }
@@ -416,11 +449,25 @@ pub struct Wave {
     pub visual: bool,
     /// Ships it has already hit, as indices of `Game::pilots`.
     pub struck: Vec<usize>,
+    /// Shots it has already met.
+    pub met: Vec<u32>,
+    /// The repulsor or the self-destruct. The blast of a mine has none.
+    pub item: Option<Item>,
+    /// A second repulsor wave that has not started yet.
+    pub waiting: bool,
+}
+impl Wave {
+    /// A wave that only shows how far a blast reached.
+    fn picture(p: Point, owner: u8, max: f64, v: f64, item: Option<Item>) -> Wave {
+        Wave { owner, slot: None, x: p.x, y: p.y, r: 0.0, max, v, dmg: 0.0, visual: true, struck: Vec::new(), met: Vec::new(), item, waiting: false }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Cue {
-    Shield, Crack, Hit, Shatter, Boom, Spark, Warp, Charged, Twins, Plasma, Rocket, Pop, Hum, Assist, Kill, Aftermath,
+    /// An item starts. `Event::item` tells which.
+    Fire, Windup, Full, Charged, Release, Disrupt, Uncloak, Scuttle,
+    Warp, Assist, Shield, Barrier, Crack, Hit, Shatter, Spark, Detonate, Blast, Kill, Aftermath,
 }
 /// Something to see or hear.
 #[derive(Clone, Copy, Debug)]
@@ -431,6 +478,9 @@ pub struct Event {
     pub team: u8,
     /// The ship that caused it, as an index of `Game::pilots`. Shots and rocks have none.
     pub ship: Option<usize>,
+    /// The item it is about, or the shot.
+    pub item: Option<ShotKind>,
+    pub charge: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -471,10 +521,12 @@ pub struct Options {
     pub infinite: bool,
     pub respawn: bool,
     pub behavior: Behavior,
+    /// A copy that runs ahead of the server, which alone decides about a self-destruct.
+    pub predict: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { planet: true, moon: None, rocks: ROCKS, classic: false, practice: false, invincible: false, infinite: false, respawn: false, behavior: Behavior::Normal }
+        Options { planet: true, moon: None, rocks: ROCKS, classic: false, practice: false, invincible: false, infinite: false, respawn: false, behavior: Behavior::Normal, predict: false }
     }
 }
 
@@ -486,6 +538,13 @@ struct Source {
     team: u8,
     slot: Option<u8>,
     ship: Option<usize>,
+    item: Option<ShotKind>,
+    charge: Option<f64>,
+}
+impl Source {
+    fn shot(p: &Shot) -> Source {
+        Source { x: p.x, y: p.y, team: p.owner, slot: p.slot, ship: None, item: Some(p.id), charge: p.charge }
+    }
 }
 
 /// The whole state of a fight. Saving it saves everything that matters, because nothing is kept outside of it.
@@ -519,6 +578,8 @@ pub struct Game {
     /// Bits of the items each side has used.
     pub seen: Vec<u32>,
     pub destroyed: u32,
+    /// Shots so far.
+    serial: u32,
     #[serde(skip)]
     pub events: Vec<Event>,
 }
@@ -552,7 +613,7 @@ impl Game {
         let mut g = Game {
             opts, seed, pilots, teams, active, bodies: Vec::new(), shots: Vec::new(), lines: Vec::new(), waves: Vec::new(), orbital: false,
             moon_angle: 0.0, moon_spin: 0.0, theme: 0, sky: 0, time: 0.0, after: None, done: false, winner: None, need: Vec::new(), losses: Vec::new(),
-            intel: vec![Intel::default(); sides], seen: vec![0; sides], destroyed: 0, events: Vec::new(),
+            intel: vec![Intel::default(); sides], seen: vec![0; sides], destroyed: 0, serial: 0, events: Vec::new(),
         };
         g.build_world();
         g
@@ -587,7 +648,8 @@ impl Game {
                         !(1000.0..=1400.0).contains(&d) || (gap(CENTER, p) - gap(CENTER, first)).abs() > 210.0 && n < 600
                     }
                     || i > 1 && (gap(first, p) < 450.0 || (1..i).any(|t| gap(self.ship(t).at(), p) < if n < 500 { 160.0 } else { 80.0 }));
-                if !bad {
+                // A small arena may have no perfect place.
+                if !bad || n >= 1800 {
                     break p;
                 }
             };
@@ -603,8 +665,9 @@ impl Game {
             self.bodies.push(Body::moon(0.0, 0.0));
             self.orbit(0.0);
         }
-        let mut i = 0;
-        while i < opts.rocks {
+        let (mut i, mut tries) = (0, 0);
+        while i < opts.rocks && tries < 5000 {
+            tries += 1;
             let p = self.spot();
             let r = 7.0 + self.rnd() * 10.0;
             let size = if r < 10.0 { 0 } else if r < 14.0 { 1 } else { 2 };
@@ -650,10 +713,22 @@ impl Game {
     }
 
     fn effect(&mut self, cue: Cue, at: Point, team: u8, ship: Option<usize>) {
-        self.events.push(Event { cue, x: at.x, y: at.y, team, ship });
+        self.events.push(Event { cue, x: at.x, y: at.y, team, ship, item: None, charge: None });
     }
     fn ship_effect(&mut self, cue: Cue, s: usize) {
         self.effect(cue, self.pilots[s].at(), 0, Some(s));
+    }
+    fn shot_effect(&mut self, cue: Cue, p: &Shot) {
+        self.events.push(Event { cue, x: p.x, y: p.y, team: 0, ship: None, item: Some(p.id), charge: p.charge });
+    }
+    /// A sound of one of a ship's items.
+    fn cue(&mut self, s: usize, item: Item, cue: Cue) {
+        let p = &self.pilots[s];
+        self.events.push(Event { cue, x: p.x, y: p.y, team: p.team, ship: Some(s), item: Some(ShotKind::Item(item)), charge: None });
+    }
+    fn add_shot(&mut self, p: Shot) {
+        self.serial += 1;
+        self.shots.push(Shot { serial: self.serial, ..p });
     }
 
     /// The enemy of `owner` that is nearest to a place, or with an angle, the one best in line. Cloaked ships come last.
@@ -721,6 +796,12 @@ impl Game {
         s.reveal = 0.36;
         if s.shield > 0 {
             s.lit[k] = 0.15;
+            s.block_flash = 0.18;
+            if !continuous || s.hiss == 0.0 {
+                s.hiss = 0.15;
+                let (here, team) = (s.at(), s.team);
+                self.effect(Cue::Barrier, here, team, Some(t));
+            }
             return;
         }
         if s.guard > 0.0 {
@@ -735,6 +816,10 @@ impl Game {
             }
             amount -= absorbed * 0.5;
             s.lit[k] = 0.25;
+            s.block_flash = 0.19;
+            if s.armor[k] == 0.0 {
+                s.break_flash = 0.32;
+            }
         } else {
             s.flash = 0.085;
         }
@@ -756,16 +841,14 @@ impl Game {
         }
         if sounds {
             let cue = if !shielded { Cue::Hit } else if broken { Cue::Crack } else { Cue::Shield };
-            if continuous {
-                self.effect(cue, here, team, Some(t));
-            } else {
-                self.effect(cue, at(p.x, p.y), team, p.ship);
-            }
+            let (place, ship) = if continuous { (here, Some(t)) } else { (at(p.x, p.y), p.ship) };
+            let charge = if continuous { None } else { p.charge };
+            self.events.push(Event { cue, x: place.x, y: place.y, team, ship, item: p.item, charge });
         }
     }
-    fn source(&self, s: usize) -> Source {
+    fn source(&self, s: usize, item: Item) -> Source {
         let p = &self.pilots[s];
-        Source { x: p.x, y: p.y, team: p.team, slot: Some(p.slot), ship: Some(s) }
+        Source { x: p.x, y: p.y, team: p.team, slot: Some(p.slot), ship: Some(s), item: Some(ShotKind::Item(item)), charge: None }
     }
     /// Damages a rock. Returns true if it is gone.
     fn rock_hit(&mut self, o: usize, dmg: f64) -> bool {
@@ -800,7 +883,7 @@ impl Game {
     }
     fn spawn(&mut self, s: usize, q: &Spec, a: f64, offset: f64) {
         let shot = self.shoot(s, q, a, offset);
-        self.shots.push(shot);
+        self.add_shot(shot);
     }
     fn burst(&mut self, i: usize) {
         let p = self.shots[i];
@@ -808,14 +891,14 @@ impl Game {
             return;
         }
         self.shots[i].dead = true;
-        self.effect(Cue::Boom, p.at(), 0, None);
+        self.shot_effect(if p.contact { Cue::Blast } else { Cue::Detonate }, &p);
         let n = if p.split { 3 } else if p.l >= 3 { 12 } else { 8 };
         for i in 0..n {
             let f = f64::from(i);
             let a = if p.split { atan2(p.vy, p.vx) + (f - 1.0) * 0.38 } else { TAU * f / f64::from(n) };
             let v = if p.split { 420.0 } else if p.l >= 3 { 385.0 } else { 290.0 };
             let remaining = if p.split { 140.0 } else { [180.0, 220.0, 280.0][p.l.clamp(1, 3) as usize - 1] };
-            self.shots.push(Shot {
+            self.add_shot(Shot {
                 id: ShotKind::Shard, vx: v * cos(a), vy: v * sin(a), life: 2.0, age: 0.0, r: 2.0, remaining,
                 dmg: if p.split { 5.0 } else { 7.0 } * p.power, hp: 1.0, max: 1.0, dead: false, split: !p.split && p.l >= 4 && i % 3 == 0, ..p
             });
@@ -827,43 +910,108 @@ impl Game {
             return;
         }
         self.shots[i].dead = true;
-        self.effect(Cue::Boom, p.at(), 0, None);
         let reach = if p.l >= 2 { 110.0 } else { 80.0 };
-        self.waves.push(Wave { x: p.x, y: p.y, r: 0.0, max: reach, v: 520.0, visual: true, owner: p.owner, slot: None, dmg: 0.0, struck: Vec::new() });
+        self.waves.push(Wave::picture(p.at(), p.owner, reach, 520.0, None));
+        let mut connected = false;
         for k in 0..self.active.len() {
             let t = self.active[k];
             let s = &self.pilots[t];
             if hostile(p.owner, s.team) && s.in_play() && gap(p.at(), s.at()) < reach {
-                self.hit(t, Source { x: p.x, y: p.y, team: p.owner, slot: p.slot, ship: None }, p.dmg, false, false);
+                connected = true;
+                self.hit(t, Source::shot(&p), p.dmg, false, false);
             }
         }
+        self.shot_effect(if connected { Cue::Blast } else { Cue::Detonate }, &p);
     }
-    fn destroy(&mut self, i: usize) {
-        if self.shots[i].is(W9) {
-            self.explode(i);
-        } else {
-            self.shots[i].dead = true;
-            self.effect(Cue::Spark, self.shots[i].at(), 0, None);
+    /// Ends a shot. `contact` means that it met a ship, whose hit already makes a sound.
+    fn destroy(&mut self, i: usize, contact: bool) {
+        let p = self.shots[i];
+        if p.dead {
+            return;
+        }
+        if p.is(W9) {
+            return self.explode(i);
+        }
+        if p.is(W4) || p.split {
+            self.shots[i].contact = contact;
+            return self.burst(i);
+        }
+        self.shots[i].dead = true;
+        if matches!(p.id, ShotKind::Item(W1 | W12 | W2 | W10 | W11 | W17)) {
+            self.shot_effect(if contact { Cue::Blast } else { Cue::Detonate }, &p);
+        } else if !contact {
+            self.shot_effect(Cue::Spark, &p);
+        }
+    }
+
+    fn self_destruct(&mut self, i: usize) {
+        let Some(&q) = self.pilots[i].item(A12) else { return };
+        let s = &mut self.pilots[i];
+        (s.hp, s.scuttled, s.armed) = (0.0, true, 3);
+        (s.cloak, s.shield, s.guard, s.charge, s.ram) = Default::default();
+        let (here, team) = (s.at(), s.team);
+        self.cue(i, A12, Cue::Scuttle);
+        // The blast hits before anybody moves. The spreading fire is only a picture, so nobody is hit twice.
+        self.waves.push(Wave::picture(here, team, q.r, q.r / 0.56, Some(A12)));
+        for k in 0..self.active.len() {
+            let t = self.active[k];
+            let o = &self.pilots[t];
+            if o.in_play() && hostile(team, o.team) && gap(here, o.at()) <= q.r {
+                self.hit(t, self.source(i, A12), q.d, false, false);
+            }
         }
     }
 
     fn tick_pilot(&mut self, i: usize, keys: Keys) {
         let can_jump = down(keys, JUMP) && self.pilots[i].jump == 0.0 && self.reserves(self.pilots[i].team as usize).next().is_some();
         let s = &mut self.pilots[i];
-        s.shield = 0;
+        (s.shield, s.drive, s.strafe, s.omni) = Default::default();
+        let mut charged = false;
+        if s.lock_ticks > 0 {
+            s.energy = 0.0;
+            s.lock_ticks -= 1;
+            if let (0, Some(&q)) = (s.lock_ticks, s.item(A14)) {
+                s.boost_ticks = (120.0 * q.duration) as u32;
+                s.boost = q.bonus;
+                charged = true;
+            }
+        } else if s.boost_ticks > 0 {
+            s.boost_ticks -= 1;
+            if s.boost_ticks == 0 {
+                s.boost = 0.0;
+            }
+        }
+        let spun = s.spin > 0.0;
         for v in [
-            &mut s.rock_bump, &mut s.flash, &mut s.bump, &mut s.guard, &mut s.ram, &mut s.spin, &mut s.silent, &mut s.immune, &mut s.burn, &mut s.reveal,
-            &mut s.hiss,
+            &mut s.block_flash, &mut s.break_flash, &mut s.major_flash, &mut s.rock_bump, &mut s.flash, &mut s.bump, &mut s.guard, &mut s.ram,
+            &mut s.spin, &mut s.silent, &mut s.immune, &mut s.burn, &mut s.reveal, &mut s.hiss,
         ] {
             *v = 0f64.max(*v - DT);
+        }
+        let mut recovered = false;
+        if s.spin < 1e-8 {
+            s.spin = 0.0;
+            recovered = spun;
+        }
+        if s.immune < 1e-8 {
+            s.immune = 0.0;
         }
         for v in s.cool.iter_mut().chain(&mut s.lit) {
             *v = 0f64.max(*v - DT);
         }
         s.hold = if can_jump { s.hold + DT } else { 0.0 };
-        if s.hold >= 0.4 - 1e-8 {
+        let warps = s.hold >= 0.4 - 1e-8;
+        if warps {
             s.jump = 4.6 + DT;
-            (s.cloak, s.charge, s.guard, s.ram, s.contact) = Default::default();
+            (s.armed, s.cloak, s.charge, s.guard, s.ram, s.contact) = Default::default();
+        }
+        if charged {
+            self.ship_effect(Cue::Charged, i);
+        }
+        if recovered {
+            self.cue(i, A8, Cue::Release);
+        }
+        if warps {
             self.ship_effect(Cue::Warp, i);
         }
         let s = &mut self.pilots[i];
@@ -872,18 +1020,36 @@ impl Game {
             s.jump = 1e-8f64.max(s.jump - DT);
             return;
         }
+        // Few enough to keep on the stack: supercharge, shield, cloak, thrusters and self-destruct.
+        let mut cues = [None; 5];
+        let free = s.spin == 0.0;
+        let pressed = |last: Keys, key: u8| down(keys, key) && !down(last, key);
+        if let Some(&q) = s.item(A14) {
+            if free && s.boost_ticks == 0 && s.lock_ticks == 0 && pressed(s.last, q.key) {
+                s.energy = 0.0;
+                s.lock_ticks = (120.0 * q.lock) as u32;
+                s.charge = 0.0;
+                s.shown |= A14.bit();
+                cues[0] = Some((A14, Cue::Fire));
+            }
+        }
         if let Some(&q) = s.item(A11) {
-            if down(keys, q.key) && s.cool[A11 as usize] == 0.0 && s.pay(if s.barrier_on { 0.0 } else { q.e } + q.drain * DT) {
+            if free && down(keys, q.key) && s.cool[A11 as usize] == 0.0 && s.pay(if s.barrier_on { 0.0 } else { q.e } + q.drain * DT) {
                 s.shield = q.l;
                 s.shown |= A11.bit();
             }
         }
+        if !s.barrier_on && s.shield > 0 {
+            cues[1] = Some((A11, Cue::Fire));
+        }
         if s.barrier_on && s.shield == 0 {
             s.cool[A11 as usize] = 0.75;
+            cues[1] = Some((A11, Cue::Release));
         }
         s.barrier_on = s.shield > 0;
+        let cloaked = s.cloak != 0.0;
         if let Some(&q) = s.item(A1) {
-            if down(keys, q.key) && !down(s.last, q.key) && s.cool[A1 as usize] == 0.0 {
+            if free && pressed(s.last, q.key) && s.cool[A1 as usize] == 0.0 {
                 s.cloak = if s.cloak == 0.0 && s.pay(q.e) { q.duration } else { 0.0 };
                 s.cool[A1 as usize] = 0.45;
                 if s.cloak > 0.0 {
@@ -894,9 +1060,38 @@ impl Game {
         if s.cloak > 0.0 {
             s.cloak = if s.pay(6.0 * DT) { 0f64.max(s.cloak - DT) } else { 0.0 };
         }
+        if cloaked != (s.cloak != 0.0) {
+            cues[2] = Some((A1, if cloaked { Cue::Uncloak } else { Cue::Fire }));
+        }
         s.rest = 0f64.max(s.rest - DT);
-        if s.rest == 0.0 && s.shield == 0 && s.cloak == 0.0 && s.charge < 1.0 {
-            s.energy = s.cfg().bat.min(s.energy + DT * s.cfg().regen);
+        if s.lock_ticks == 0 && s.rest == 0.0 && s.shield == 0 && s.cloak == 0.0 && s.charge < 1.0 {
+            s.energy = s.cfg().bat.min(s.energy + DT * s.cfg().regen * (1.0 + s.boost / 100.0));
+        }
+        if let Some(&q) = s.item(A13).filter(|q| free && down(keys, q.key)) {
+            s.omni = true;
+            let axis = |more, less| i8::from(down(keys, more)) - i8::from(down(keys, less));
+            let (drive, strafe) = (axis(THRUST, REVERSE), axis(RIGHT, LEFT));
+            if (drive != 0 || strafe != 0) && s.pay(q.drain * DT) {
+                s.rest = 0.4;
+                (s.drive, s.strafe) = (drive, strafe);
+                s.shown |= A13.bit();
+                if !s.jets_on {
+                    cues[3] = Some((A13, Cue::Fire));
+                }
+            }
+        }
+        s.jets_on = s.strafe != 0 || s.drive != 0;
+        if let Some(&q) = s.item(A12) {
+            if free && pressed(s.last, q.key) {
+                s.armed = s.armed.saturating_add(1);
+                s.shown |= A12.bit();
+                if s.armed < 3 {
+                    cues[4] = Some((A12, Cue::Fire));
+                }
+            }
+        }
+        for (item, cue) in cues.into_iter().flatten() {
+            self.cue(i, item, cue);
         }
     }
 
@@ -924,11 +1119,9 @@ impl Game {
         }
         let wide = if q.l >= 3 { 0.53 } else { 0.32 };
         let mut connect = false;
-        let mut lock = !auto;
         if let (Some(t), Some(rel)) = (target.map(|t| &self.pilots[t]), rel) {
             if auto {
                 connect = !t.hidden() && rel.d <= reach;
-                lock = !t.hidden() && rel.d <= q.r;
             } else if fire {
                 connect = rel.d <= reach && diff(rel.a - angle, TAU).abs() < wide;
             } else {
@@ -955,22 +1148,20 @@ impl Game {
         let focus = if q.id == W13 && q.l == 4 { 1.0 + 0.6f64.min(s.contact) } else { 1.0 };
         match (target, block) {
             (Some(t), _) if connect => {
-                self.hit(t, self.source(i), q.d * power * DT * focus, true, false);
+                self.hit(t, self.source(i, q.id), q.d * power * DT * focus, true, false);
                 let t = &mut self.pilots[t];
                 if fire && q.l == 4 && t.shield == 0 {
                     t.burn = 2.0;
                     t.igniter = Some(Igniter { x, y, team, slot, power });
                 }
             }
-            (_, Some(block)) if lock => {
+            (_, Some(block)) => {
                 self.rock_hit(block, q.d * power * DT);
             }
             _ => {}
         }
         if auto {
-            if let (true, Some(rel)) = (connect, rel) {
-                self.trace(i, angle, rel.d, Paint::Red, 2.0);
-            }
+            self.trace(i, angle, rel.filter(|_| connect).map_or(reach, |rel| rel.d), Paint::Red, 2.0);
         } else if fire {
             self.lines.push(Line { x, y, a: angle, d: reach, spread: Some(wide), left: 0.025, owner: team, width: 0.0, paint: Paint::Red });
         } else {
@@ -986,7 +1177,9 @@ impl Game {
             self.pilots[i].contact = 0.0;
         }
         let s = &self.pilots[i];
-        if id == A1 || id == A11 || s.jump != 0.0 || s.silent > 0.0 && id.is_weapon() {
+        // These work in `tick_pilot`.
+        let elsewhere = matches!(id, A1 | A11 | A12 | A13 | A14);
+        if elsewhere || s.spin > 0.0 && !id.is_weapon() || s.jump != 0.0 || s.silent > 0.0 && id.is_weapon() {
             return;
         }
         // A cloaked target cannot be aimed at.
@@ -1018,18 +1211,21 @@ impl Game {
             }
             let u = s.charge;
             let mut p = self.shoot(i, q, self.pilots[i].angle, 0.0);
-            p.full = u == 1.0;
+            p.charge = Some(u);
             p.dmg = (12.0 + (q.d - 12.0) * u) * p.power;
-            p.r = 4.0 + u * if q.l == 4 { 14.0 } else { 8.0 };
+            p.r = 4.0 + u * (q.z - 4.0);
             p.hp = (q.h * u).ceil();
             p.max = p.hp;
-            self.shots.push(p);
+            self.add_shot(p);
             let s = &mut self.pilots[i];
             s.rest = 0.4;
             s.cool[c] = q.c;
             s.charge = 0.0;
             s.cloak = 0.0;
-            self.ship_effect(Cue::Boom, i);
+            self.cue(i, W10, if u == 1.0 { Cue::Full } else { Cue::Fire });
+            if let Some(e) = self.events.last_mut() {
+                e.charge = Some(u);
+            }
             return;
         }
         if !held {
@@ -1047,9 +1243,11 @@ impl Game {
                 return;
             }
         }
-        if self.pilots[i].cool[c] > 0.0
+        if self.pilots[i].cool[c] > 1e-8
             || id == W11 && self.shots.iter().filter(|p| owned(p) && p.slot == Some(slot)).count() >= 3
-            || (id == W3 || id == A3) && !aim.is_some_and(|(rel, ..)| rel.d <= q.r)
+            // The laser follows a ship that it can see even beyond its range.
+            || id == W3 && aim.is_none()
+            || id == A3 && !aim.is_some_and(|(rel, ..)| rel.d <= q.r)
             || id == W9 && self.shots.iter().filter(|p| owned(p)).count() > q.n
         {
             return;
@@ -1067,24 +1265,21 @@ impl Game {
         }
         s.cool[c] = q.c;
         s.shown |= id.bit();
-        let hums = s.hum == 0.0 || time > s.hum;
-        match id {
-            W14 => self.ship_effect(Cue::Twins, i),
-            W11 => self.ship_effect(Cue::Plasma, i),
-            W1 | W12 => self.ship_effect(Cue::Rocket, i),
-            _ if q.drain == 0.0 => {
-                let cue = if matches!(id, W2 | W15) { Cue::Boom } else if id.is_weapon() { Cue::Pop } else { Cue::Warp };
-                self.effect(cue, self.pilots[i].at(), team, Some(i));
+        if q.drain == 0.0 {
+            self.cue(i, id, if id == W10 { Cue::Windup } else { Cue::Fire });
+        } else if let Some(k) = LOOPS.iter().position(|l| *l == id) {
+            if s.loops[k] <= time {
+                s.loops[k] = time + 0.14;
+                self.cue(i, id, Cue::Fire);
             }
-            _ if hums => {
-                self.pilots[i].hum = time + 0.16;
-                self.ship_effect(Cue::Hum, i);
-            }
-            _ => {}
         }
         let (x, y, angle, turret) = (self.pilots[i].x, self.pilots[i].y, self.pilots[i].angle, self.pilots[i].turret);
         match id {
             W3 | W8 | W13 => self.beam(i, target, q),
+            W17 => {
+                self.spawn(i, q, angle, 0.0);
+                self.recoil(i);
+            }
             W6 => self.spawn(i, q, turret, 0.0),
             W7 => {
                 for j in 0..q.n {
@@ -1100,7 +1295,7 @@ impl Game {
                 let mut p = self.shoot(i, q, angle + PI, 0.0);
                 (p.vx, p.vy, p.life, p.remaining) = (0.0, 0.0, f64::INFINITY, f64::INFINITY);
                 p.mine = Some(Mine { detect: q.r, anchor: (p.x, p.y), parked: false, chase: false });
-                self.shots.push(p);
+                self.add_shot(p);
             }
             W10 => self.pilots[i].charge = DT / q.duration,
             W12 => self.spawn(i, q, angle + PI, 0.0),
@@ -1129,11 +1324,24 @@ impl Game {
                 for j in 0..q.n {
                     self.waves.push(Wave {
                         owner: team, slot: Some(slot), x, y, v: q.v, r: -(j as f64) * q.v * 0.32, max: q.r, dmg: q.d, visual: false, struck: Vec::new(),
+                        met: Vec::new(), item: Some(A7), waiting: j > 0,
                     });
                 }
             }
             _ => self.spawn(i, q, angle, 0.0),
         }
+    }
+
+    /// The howitzer pushes its ship back. It takes most of the forward speed and then some, but leaves sideways speed alone,
+    /// and never makes the ship faster backward than a little above its cruising speed.
+    fn recoil(&mut self, i: usize) {
+        let s = &mut self.pilots[i];
+        let (x, y) = (cos(s.angle), sin(s.angle));
+        let (forward, cruise) = (x * s.vx + y * s.vy, 3.25 * s.cfg().v);
+        let push = clamp(forward, 0.0, cruise) * 0.87 + 104.0 / s.cfg().m.sqrt();
+        let kick = push.min(0f64.max(forward + 185f64.max(cruise * 1.35)));
+        s.vx -= kick * x;
+        s.vy -= kick * y;
     }
 
     fn point_defense(&mut self, i: usize, q: &Spec) {
@@ -1153,15 +1361,15 @@ impl Game {
         }
         for k in 0..self.shots.len() {
             let p = self.shots[k];
-            if p.dead || !hostile(p.owner, team) {
+            if p.dead || p.is(A8) || !hostile(p.owner, team) {
                 continue;
             }
             let b = frame(here, p.at());
             if b.d <= q.r {
                 self.trace(i, b.a, b.d, Paint::Zap, 1.0);
-                self.shots[k].hp -= if p.is(W1) || q.l >= 4 && p.max >= 3.0 { 2.0 } else { 1.0 };
+                self.shots[k].hp -= if p.is(W1) || q.l >= 4 && p.max >= 3.0 && !p.is(W4) { 2.0 } else { 1.0 };
                 if self.shots[k].hp <= 0.0 {
-                    self.destroy(k);
+                    self.destroy(k, false);
                 }
             }
         }
@@ -1170,7 +1378,7 @@ impl Game {
             let b = frame(here, self.pilots[t].at());
             if hostile(self.pilots[t].team, team) && self.pilots[t].in_play() && b.d <= q.r {
                 self.trace(i, b.a, b.d, Paint::Shock, 1.0);
-                self.hit(t, self.source(i), q.d, false, false);
+                self.hit(t, self.source(i, A16), q.d, false, false);
             }
         }
     }
@@ -1246,7 +1454,7 @@ impl Game {
             if p.is(W4) {
                 self.burst(i);
             } else {
-                self.destroy(i);
+                self.destroy(i, false);
             }
             return;
         }
@@ -1267,27 +1475,28 @@ impl Game {
             if s.shield >= 4 && light {
                 let q = &mut self.shots[i];
                 (q.owner, q.slot, q.vx, q.vy, q.age) = (s.team, Some(s.slot), -q.vx, -q.vy, 0.0);
-                return self.ship_effect(Cue::Shield, t);
+                self.pilots[t].block_flash = 0.18;
+                return self.ship_effect(Cue::Barrier, t);
             }
             if p.is(A8) {
-                if s.shield == 0 && s.immune == 0.0 {
+                if s.immune == 0.0 {
                     let s = &mut self.pilots[t];
-                    s.spin = 4.0;
-                    s.immune = 9.0;
+                    s.spin = spec(A8, p.l, 100.0).duration;
+                    s.immune = s.spin + 5.0;
                     s.reveal = 0.35;
+                    if s.shield > 0 {
+                        s.cool[A11 as usize] = 0.75;
+                    }
+                    (s.shield, s.cloak, s.barrier_on) = Default::default();
+                    self.cue(t, A8, Cue::Disrupt);
                 }
-                self.effect(Cue::Warp, p.at(), 0, None);
+                self.shot_effect(Cue::Spark, &p);
             } else if p.is(W9) {
                 return self.explode(i);
             } else {
-                self.hit(t, Source { x: p.x, y: p.y, team: p.owner, slot: p.slot, ship: None }, p.dmg, false, false);
+                self.hit(t, Source::shot(&p), p.dmg, false, false);
             }
-            if p.is(W4) {
-                self.burst(i);
-            } else {
-                self.shots[i].dead = true;
-            }
-            return;
+            return self.destroy(i, true);
         }
     }
 
@@ -1295,7 +1504,7 @@ impl Game {
         let i = self.active[k];
         let target = self.nearest(self.pilots[i].at(), self.pilots[i].team, None);
         let s = &mut self.pilots[i];
-        let direction = if s.jump != 0.0 {
+        let direction = if s.jump != 0.0 || s.omni {
             0
         } else if s.spin > 0.0 {
             1
@@ -1303,7 +1512,7 @@ impl Game {
             i8::from(down(keys, RIGHT)) - i8::from(down(keys, LEFT))
         };
         s.steer(direction);
-        s.thrust = down(keys, THRUST) && s.jump == 0.0;
+        s.thrust = if s.omni { s.drive > 0 } else { down(keys, THRUST) && s.jump == 0.0 };
         let (thrust, here, team) = (s.thrust, s.at(), s.team);
         if let (Some(t), false) = (target.map(|t| &self.pilots[t]).filter(|t| !t.hidden()), self.opts.practice) {
             let info = &mut self.intel[team as usize];
@@ -1313,7 +1522,17 @@ impl Game {
                 info.closing += DT;
             }
         }
-        if thrust {
+        let s = &mut self.pilots[i];
+        if s.omni && (s.drive != 0 || s.strafe != 0) {
+            // A push relative to the ship, which leaves the drift as it is.
+            let a = s.angle + atan2(s.strafe.into(), s.drive.into());
+            let (x, y) = (cos(a), sin(a));
+            let force = s.item(A13).map_or(0.0, |q| q.force);
+            let push = force * DT * s.cfg().a * 2.65 * if s.cloak != 0.0 { 0.8 } else { 1.0 };
+            let impulse = clamp(s.speed() - s.vx * x - s.vy * y, 0.0, push);
+            s.vx += x * impulse;
+            s.vy += y * impulse;
+        } else if thrust {
             let limit = if self.opts.classic { self.pilots[i].speed() } else { self.pilots[i].well_limit(&self.bodies) };
             let s = &mut self.pilots[i];
             let v = limit.max(dist(s.vx, s.vy));
@@ -1327,12 +1546,13 @@ impl Game {
         }
         let s = &self.pilots[i];
         if let (Some(b), true) = (s.igniter, s.burn > 0.0 && s.shield == 0) {
-            self.hit(i, Source { x: b.x, y: b.y, team: b.team, slot: Some(b.slot), ship: None }, DT * 6.0 * b.power, true, false);
+            self.hit(i, Source { x: b.x, y: b.y, team: b.team, slot: Some(b.slot), ship: None, item: Some(ShotKind::Item(W8)), charge: None }, DT * 6.0 * b.power, true, false);
         }
         if self.pilots[i].hp <= 0.0 {
             return;
         }
         let last = self.pilots[i].last;
+        let cloaked = self.pilots[i].cloak != 0.0;
         // Taken out for a moment, because firing changes the ship.
         let gear = std::mem::take(&mut self.pilots[i].fit.gear);
         for q in &gear {
@@ -1341,7 +1561,20 @@ impl Game {
             let held = down(keys, q.key);
             self.fire_gear(i, aim, q, held, held && !down(last, q.key));
         }
-        self.pilots[i].fit.gear = gear;
+        let s = &mut self.pilots[i];
+        s.fit.gear = gear;
+        let (time, pull) = (self.time, &mut s.loops[3]);
+        let released = *pull > 0.0 && time >= *pull;
+        if released {
+            *pull = 0.0;
+        }
+        let uncloaked = cloaked && s.cloak == 0.0;
+        if released {
+            self.cue(i, A3, Cue::Release);
+        }
+        if uncloaked {
+            self.cue(i, A1, Cue::Uncloak);
+        }
         self.seen[team as usize] |= self.pilots[i].shown;
         let s = &mut self.pilots[i];
         s.last = keys;
@@ -1365,8 +1598,8 @@ impl Game {
         if r.d < q.r + 14.0 && delta.abs() < 0.65 && (sin(delta) * r.d).abs() < 26.0 {
             let (co, si) = (cos(r.a), sin(r.a));
             let closing = (s.vx - o.vx) * co + (s.vy - o.vy) * si;
-            let amount = (q.d + 0f64.max(closing) * if q.l >= 4 { 0.14 } else { 0.09 }) * s.cfg().damage;
-            self.hit(t, self.source(i), amount, false, q.l >= 4);
+            let amount = ram_damage(&q, s.vx * co + s.vy * si, closing) * s.cfg().damage;
+            self.hit(t, self.source(i, W15), amount, false, q.l >= 4);
             let s = &mut self.pilots[i];
             s.ram_ready = false;
             s.vx -= co * 130.0;
@@ -1432,7 +1665,11 @@ impl Game {
                 s.bump = 0.32;
                 s.hp -= if planet { 1.0 } else { 0.55 } * s.cfg().m * (3.0 + impact * 0.052) * if s.shield > 0 { 0.5 } else { 1.0 };
                 s.flash = 0.085;
-                self.ship_effect(Cue::Hit, i);
+                let blocked = s.shield > 0;
+                if blocked {
+                    s.block_flash = 0.18;
+                }
+                self.ship_effect(if blocked { Cue::Barrier } else { Cue::Hit }, i);
             }
         } else if s.rock_bump <= 0.0 {
             // Deflections spend no weapon protection and never mask planet or moon damage.
@@ -1440,8 +1677,9 @@ impl Game {
             let k = s.zone(atan2(f.y, f.x));
             if s.shield > 0 || s.armor[k] > 0.0 {
                 s.lit[k] = 0.25;
-                let team = s.team;
-                self.effect(Cue::Shield, b.at(), team, None);
+                s.block_flash = 0.18;
+                let (team, cue) = (s.team, if s.shield > 0 { Cue::Barrier } else { Cue::Shield });
+                self.effect(cue, b.at(), team, None);
             } else {
                 s.hp -= 1.0;
                 s.flash = 0.085;
@@ -1498,18 +1736,16 @@ impl Game {
                 continue;
             }
             let center = at(w.x, w.y);
+            if std::mem::take(&mut w.waiting) {
+                self.events.push(Event { cue: Cue::Fire, x: w.x, y: w.y, team: w.owner, ship: None, item: Some(ShotKind::Item(A7)), charge: None });
+            }
             if !w.visual {
-                for k in 0..self.shots.len() {
-                    let p = &self.shots[k];
-                    if !p.dead && hostile(p.owner, w.owner) && (gap(center, p.at()) - w.r).abs() < p.r + 6.0 {
-                        self.destroy(k);
-                    }
-                }
+                self.repel(&mut w);
                 for k in 0..self.active.len() {
                     let t = self.active[k];
                     let s = &self.pilots[t];
                     if s.in_play() && hostile(s.team, w.owner) && !w.struck.contains(&t) && (gap(center, s.at()) - w.r).abs() < 20.0 {
-                        self.hit(t, Source { x: w.x, y: w.y, team: w.owner, slot: w.slot, ship: None }, w.dmg, false, false);
+                        self.hit(t, Source { x: w.x, y: w.y, team: w.owner, slot: w.slot, ship: None, item: w.item.map(ShotKind::Item), charge: None }, w.dmg, false, false);
                         w.struck.push(t);
                     }
                 }
@@ -1522,24 +1758,73 @@ impl Game {
         }
     }
 
+    /// A repulsor wave breaks rocks and weakens shots. Each wave touches a shot once, even if the shot moves with it.
+    fn repel(&mut self, w: &mut Wave) {
+        let center = at(w.x, w.y);
+        let mut k = 0;
+        while k < self.bodies.len() {
+            let o = self.bodies[k];
+            if o.heavy() || (gap(center, o.at()) - w.r).abs() >= o.r + 2.0 || !self.rock_hit(k, o.hp) {
+                k += 1;
+            }
+        }
+        for k in 0..self.shots.len() {
+            let p = &mut self.shots[k];
+            // Heavy shells pass through.
+            if p.dead || p.is(W17) || !hostile(p.owner, w.owner) || (gap(center, p.at()) - w.r).abs() >= p.r + 6.0 || w.met.contains(&p.serial) {
+                continue;
+            }
+            w.met.push(p.serial);
+            if p.is(W11) {
+                if !p.faded && p.life - p.age > 5.0 + 1e-8 {
+                    p.faded = true;
+                    p.dmg *= 0.5;
+                    p.hp = 1f64.max((p.hp * 0.5).ceil());
+                    let p = *p;
+                    self.shot_effect(Cue::Spark, &p);
+                    continue;
+                }
+                p.hp = 0.0;
+            } else {
+                p.hp -= 1.0;
+            }
+            if p.hp <= 0.0 {
+                // The fragments of a burst shell are safe from this wave.
+                let first = self.serial + 1;
+                self.destroy(k, false);
+                w.met.extend(first..=self.serial);
+            }
+        }
+    }
+
     fn collide_shots(&mut self) {
-        for i in 0..self.shots.len() {
+        // New fragments wait for the next step.
+        let count = self.shots.len();
+        for i in 0..count {
             if self.shots[i].dead {
                 continue;
             }
-            for j in i + 1..self.shots.len() {
+            for j in i + 1..count {
                 let (p, q) = (&self.shots[i], &self.shots[j]);
-                if q.dead || !hostile(p.owner, q.owner) || p.max == 1.0 && q.max == 1.0 || gap(p.at(), q.at()) > p.r + q.r {
+                if q.dead || !hostile(p.owner, q.owner) || p.max == 1.0 && q.max == 1.0 || p.is(A8) || q.is(A8) || gap(p.at(), q.at()) > p.r + q.r {
                     continue;
+                }
+                if p.is(W2) && q.light() {
+                    self.destroy(j, false);
+                    continue;
+                }
+                if q.is(W2) && p.light() {
+                    self.destroy(i, false);
+                    break;
                 }
                 let (a, b) = (p.hp, q.hp);
                 self.shots[i].hp -= b;
                 self.shots[j].hp -= a;
                 if self.shots[j].hp <= 0.0 {
-                    self.destroy(j);
+                    self.destroy(j, false);
                 }
                 if self.shots[i].hp <= 0.0 {
-                    self.destroy(i);
+                    self.destroy(i, false);
                     break;
                 }
             }
@@ -1565,10 +1850,20 @@ impl Game {
             l.left -= DT;
             l.left > 0.0
         });
+        for &i in &self.active {
+            self.pilots[i].hp_before = self.pilots[i].hp;
+        }
         for k in 0..self.active.len() {
             let i = self.active[k];
             if self.pilots[i].in_play() {
                 self.tick_pilot(i, input(self.pilots[i].team));
+            }
+        }
+        for k in 0..self.active.len() {
+            let i = self.active[k];
+            let s = &self.pilots[i];
+            if s.armed == 3 && !s.scuttled && !s.exited && !self.opts.predict {
+                self.self_destruct(i);
             }
         }
         for k in 0..self.active.len() {
@@ -1591,6 +1886,19 @@ impl Game {
             }
         }
         self.collide_shots();
+        for &i in &self.active {
+            let s = &mut self.pilots[i];
+            let loss = s.hp_before - s.hp;
+            if loss > 0.0 {
+                s.trail_hp = s.trail_hp.max(s.hp_before);
+                s.trail_until = self.time + 0.7;
+                if loss > 0.2 * s.cfg().hp {
+                    s.major_flash = 0.27;
+                }
+            } else if s.trail_until > 0.0 && self.time >= s.trail_until {
+                s.trail_hp = s.hp;
+            }
+        }
         if self.opts.practice {
             self.tidy_range();
         } else {
@@ -1603,10 +1911,10 @@ impl Game {
             let i = self.active[k];
             let (opts, time) = (self.opts, self.time);
             let s = &mut self.pilots[i];
-            if s.team == 0 && opts.invincible {
+            if s.team == 0 && opts.invincible && !s.scuttled {
                 s.hp = s.cfg().hp;
             }
-            if s.team == 0 && opts.infinite {
+            if s.team == 0 && opts.infinite && s.lock_ticks == 0 {
                 s.energy = s.cfg().bat;
             }
             if s.hp <= 0.0 && !s.down {
@@ -1625,7 +1933,9 @@ impl Game {
                 }
                 let s = &mut self.pilots[i];
                 *s = Pilot {
-                    x: p.x, y: p.y, vx: if s.moving { 74.0 } else { 0.0 }, dummy: s.dummy, moving: s.moving, invincible: s.invincible, hum: s.hum,
+                    x: p.x, y: p.y, vx: if s.moving { 74.0 } else { 0.0 }, dummy: s.dummy, moving: s.moving, invincible: s.invincible, loops: s.loops, hiss: s.hiss,
+                    block_flash: s.block_flash, break_flash: s.break_flash, major_flash: s.major_flash, trail_hp: s.trail_hp,
+                    trail_until: s.trail_until, jets_on: s.jets_on,
                     ram_ready: s.ram_ready, igniter: s.igniter, ..Pilot::new(&s.build, s.team, 0)
                 };
             }
@@ -1642,11 +1952,11 @@ impl Game {
             if s.hp <= 0.0 && !s.down {
                 s.down = true;
                 s.jump = 0.0;
-                let (team, hull, by) = (s.team, s.hull(), s.kill_slot);
+                let (team, hull, by, scuttled) = (s.team, s.hull(), s.kill_slot, s.scuttled);
                 self.ship_effect(Cue::Kill, i);
                 let foe = 1 - team as usize;
                 let killer = by.and_then(|slot| *self.teams[foe].get(slot as usize)?).unwrap_or(self.active[foe]);
-                self.pilots[killer].build.kills += 1;
+                self.pilots[killer].build.kills += u32::from(!scuttled);
                 self.losses.push(Loss { team, hull, at: time });
                 if self.after.is_none() {
                     self.after = Some(AFTERMATH);
@@ -1703,12 +2013,27 @@ impl Game {
         }
         self.bodies = bodies;
         self.shots = shots;
+        for (i, p) in self.shots.iter_mut().enumerate() {
+            p.serial = i as u32 + 1;
+        }
+        self.serial = self.shots.len() as u32;
         self.waves = waves;
         self.lines.clear();
         self.events.clear();
     }
 }
 const CENTER: Point = at(W / 2.0, H / 2.0);
+/// Items that go on while their key is held.
+const LOOPS: [Item; 4] = [W3, W8, W13, A3];
+
+/// Damage of the battering ram. Only the attacker's own speed toward the target counts for a full strike, so flying into
+/// a ram that stands still does little.
+pub fn ram_damage(q: &Spec, approach: f64, closing: f64) -> f64 {
+    let floor = if q.l >= 3 { 3.0 } else { 2.0 };
+    let hard = q.d + 0f64.max(closing) * if q.l >= 4 { 0.14 } else { 0.09 };
+    let u = clamp(approach / 200.0, 0.0, 1.0);
+    floor + (hard - floor) * u * u * (3.0 - 2.0 * u)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Danger {

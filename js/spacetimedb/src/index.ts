@@ -3,8 +3,9 @@ import { factions } from '../../src/catalog.mjs';
 import { version as rules } from '../../src/version.mjs';
 import { report } from './debug';
 import { pickReplacement, queueKeys, tickFight } from './combat';
-import spacetimedb, { awayTimer, fightTimer, fleet, match, seatsOf, snapshot, type Ctx } from './schema';
+import spacetimedb, { awayTimer, debugLog, fightTimer, fleet, match, ReportKind, seatsOf, sentCount, sighting, type Ctx } from './schema';
 import { continueMatch, current, enter, finishSkirmish, isConnected, markAway, markBack, markReady, newCode, removePlayer, startDesign, startFight } from './flow';
+import { saveLog, saveReport } from './feedback';
 import { design, FleetEdit } from './shipyard';
 
 export default spacetimedb;
@@ -47,7 +48,6 @@ export const pickFaction = spacetimedb.reducer({ faction: t.u8() }, (ctx, { fact
 
 export const submitFleet = spacetimedb.reducer({ edits: t.array(FleetEdit), lead: t.u8() }, (ctx, { edits, lead }) => {
   const { mine, m } = current(ctx, 'design');
-  if (m.replaying && edits.length) throw new SenderError('NO PURCHASES IN A REPLAY');
   const row = ctx.db.fleet.player.find(ctx.sender)!;
   ctx.db.fleet.player.update({ ...row, draft: JSON.stringify(design(row.base, edits, lead)), lead });
   if (markReady(ctx, mine)) startFight(ctx, m);
@@ -102,6 +102,19 @@ export const awayTooLong = spacetimedb.reducer({ onSchedule: awayTimer }, { time
   if (s?.awayUntil) removePlayer(ctx, s, 'disconnected');
 });
 
+export const sendReport = spacetimedb.reducer({ kind: ReportKind, text: t.string(), client: t.string(), version: t.string() },
+  (ctx, { kind, text, client, version }) => saveReport(ctx, kind, text, client, version));
+
+export const sendDebugLog = spacetimedb.reducer({ client: t.string(), version: t.string(), log: t.string() },
+  (ctx, { client, version, log }) => saveLog(ctx, log, client, version));
+
+// The server deletes a row by itself once its timer has fired, so there is nothing left to do for these two.
+const onlyServer = (ctx: Ctx) => {
+  if (!ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('NOT ALLOWED');
+};
+export const forgetLog = spacetimedb.reducer({ onSchedule: debugLog }, { timer: debugLog.rowType }, onlyServer);
+export const forgetCount = spacetimedb.reducer({ onSchedule: sentCount }, { timer: sentCount.rowType }, onlyServer);
+
 const RulesInfo = t.row('RulesInfo', { version: t.u32() });
 
 // The web page is published only if its rules are the ones that run here.
@@ -135,8 +148,8 @@ export const mySeats = spacetimedb.view({ name: 'my_seats', public: true }, t.ar
 export const myFleet = spacetimedb.view({ name: 'my_fleet', public: true }, t.option(fleet.rowType),
   ctx => ctx.db.fleet.player.find(ctx.sender) ?? undefined);
 
-export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(snapshot.rowType),
-  ctx => ctx.db.snapshot.player.find(ctx.sender) ?? undefined);
+export const mySnapshot = spacetimedb.view({ name: 'my_snapshot', public: true }, t.option(sighting.rowType),
+  ctx => ctx.db.sighting.player.find(ctx.sender) ?? undefined);
 
 const LossInfo = t.row('LossInfo', { id: t.u64().primaryKey(), side: t.u8(), at: t.f32() });
 

@@ -22,6 +22,20 @@ pub struct Brain {
     until: f64,
     side: f64,
     recover: bool,
+    /// Whether the enemy was out of sight at the last look.
+    blind: Option<bool>,
+    /// Where a chase began, to notice when it leads nowhere.
+    sample: Option<Sample>,
+    futile: bool,
+    strafing: bool,
+    /// Waits until the battery is full enough for the howitzer.
+    save_for_shell: bool,
+}
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    time: f64,
+    d: f64,
+    hp: f64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,13 +51,20 @@ const TURNS: Keys = 1 << LEFT | 1 << RIGHT;
 pub fn autopilot(game: &mut Game, i: usize, skill: u8) -> Keys {
     let delay = [0.5, 0.275, 0.15][skill as usize];
     let time = game.time;
-    let s = game.ship_mut(i);
+    let (s, t) = (game.ship(i), game.ship(usize::from(i == 0)));
     if s.hp <= 0.0 || s.dummy || s.exited {
         return 0;
     }
+    let blind = !t.in_play() || t.hidden();
+    let s = game.ship_mut(i);
     let mut mem = s.brain.take().unwrap_or(Brain { next: time + delay, ..Brain::default() });
+    // Look at once when the enemy cloaks or shows itself.
+    if mem.blind.is_some_and(|b| b != blind) {
+        mem.next = time;
+    }
+    mem.blind = Some(blind);
     if time + 1e-7 < mem.next {
-        if mem.turn_end.is_some_and(|end| time >= end) {
+        if !mem.strafing && mem.turn_end.is_some_and(|end| time >= end) {
             mem.action &= !TURNS;
         }
     } else {
@@ -65,13 +86,13 @@ fn sign(x: f64) -> f64 {
 fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys {
     let (s, t) = (game.ship(i), game.ship(usize::from(i == 0)));
     let (time, smart) = (game.time, skill > 0);
-    let cloak = t.build.levels[A1];
-    let flash = smart && t.hidden() && cloak > 0 && cloak < 4 && sin(time * 12.0) > -0.4;
-    let blind = !t.in_play() || t.hidden() && !flash;
-    // Between looks, extrapolate briefly, then widen the search.
+    // The flicker of a cloaked ship is only for people. The computer never uses it.
+    let blind = mem.blind == Some(true);
+    // Between looks, extrapolate briefly, then widen the search, then give up.
     if !blind {
-        let error = if !flash { 0.0 } else if skill == 2 { 14.0 } else { 36.0 };
-        mem.track = Some(Track { at: at(t.x + error * sin(time * 7.0), t.y + error * cos(time * 7.0)), vx: t.vx, vy: t.vy, time });
+        mem.track = Some(Track { at: t.at(), vx: t.vx, vy: t.vy, time });
+    } else if mem.track.is_some_and(|k| time - k.time > 1.5) {
+        mem.track = None;
     }
     let age = mem.track.map_or(0.0, |k| (time - k.time).min(2.0));
     let rel = match mem.track {
@@ -87,10 +108,10 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
         atan2(rel.y + (t.vy - s.vy * inherit) * lead, rel.x + (t.vx - s.vx * inherit) * lead)
     };
     target += sin(time * 4.3 + i as f64 * 8.0) * [0.14, 0.06, 0.018][skill as usize];
-    let (mut aim, mut gas, mut evade) = (target, rel.d > 335.0, false);
+    let (mut aim, mut gas, mut evade) = (target, rel.d > 335.0 && !(blind && mem.track.is_none()), false);
     let range = gun.map_or(310.0, |g| g.r);
     let mut route = None;
-    if smart && !blind && rel.d > 470.0 {
+    if smart && !blind && rel.d > 470.0 && mem.until <= time {
         route = intercept_route(s, t, &game.bodies, range);
         if let Some(r) = route.filter(|r| diff(r.a - aim, TAU).abs() > 0.18 && rel.d > range) {
             aim = r.a;
@@ -142,8 +163,37 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
     if hostile.iter().any(|p| p.is(W12) && near(p) < 810.0) {
         mem.rear_until = time + 3.0;
     }
-    let running = !blind && rel.d > 250.0 && cos(t.angle - rel.a) > 0.48 && t.vx * cos(rel.a) + t.vy * sin(rel.a) > 80.0;
-    mem.chase = if running && mem.rear_until > time { mem.chase + delay } else { 0f64.max(mem.chase - delay) };
+    let away = if blind { 0.0 } else { (t.vx * rel.x + t.vy * rel.y) / or(rel.d, 1.0) };
+    let running = !blind && rel.d > 200.0 && away > 50.0;
+    let reach = s.gear().iter().filter(|q| q.id.is_weapon() && !matches!(q.id, W9 | W12)).fold(80.0, |r, q| q.r.max(r));
+    // Notice when a chase gets neither closer nor does damage, even within range.
+    let chasing = !blind && rel.d > 335f64.min(155f64.max(reach * 0.55)) && mem.until <= time;
+    match mem.sample.filter(|k| chasing && k.hp - t.hp < 3.0) {
+        None => {
+            mem.sample = chasing.then_some(Sample { time, d: rel.d, hp: t.hp });
+            if blind {
+                mem.chase = 0.0;
+            }
+        }
+        Some(k) => {
+            let elapsed = time - k.time;
+            let level = skill as usize;
+            let patience = if running && mem.rear_until > time {
+                [2.5, 1.25, 0.8][level]
+            } else if running && away > dist(s.vx, s.vy) * 0.83 {
+                [3.6, 2.25, 1.65][level]
+            } else {
+                [5.0, 3.25, 2.55][level]
+            };
+            if elapsed >= patience {
+                if k.d - rel.d < 60f64.max(elapsed * 32.0) {
+                    mem.chase = 5.0;
+                    mem.futile = true;
+                }
+                mem.sample = None;
+            }
+        }
+    }
     if smart && !game.bodies.is_empty() {
         if let Some(danger) = forecast(s, &game.bodies, game.moon_spin, false).filter(|d| d.time < 1.7) {
             if let Some(o) = game.bodies.iter().find(|o| o.kind == danger.kind) {
@@ -154,24 +204,36 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
             }
         }
     }
-    if !evade && mem.chase > [3.0, 1.1, 0.6][skill as usize] && mem.until <= time {
-        mem.until = time + 4.1;
+    if !blind && !evade && mem.chase > [3.0, 1.1, 0.6][skill as usize] && mem.until <= time {
+        mem.until = time + 5.4;
         mem.chase = 0.0;
         mem.side = if sin(time) > 0.0 { 1.0 } else { -1.0 };
+        if std::mem::take(&mut mem.futile) {
+            mem.side = or(sign(cos(rel.a) * t.vy - sin(rel.a) * t.vx), mem.side);
+        }
     }
     let mut tactic = if evade { Tactic::Clear } else { Tactic::Intercept };
-    if !evade && mem.until > time {
+    if !evade && mem.until > time && !blind {
         let rem = mem.until - time;
-        if rem > 2.8 {
-            aim = rel.a + mem.side * 1.94;
+        if rel.d < 220f64.min(reach * 0.57) {
+            mem.until = 0.0;
+            aim = target;
+            gas = false;
+        } else if rem > 3.35 {
+            // Lose the speed of the chase before trying to cut the enemy off.
+            aim = if dist(s.vx, s.vy) > 55.0 { atan2(-s.vy, -s.vx) + mem.side * 0.32 } else { rel.a + mem.side * 1.65 };
             gas = true;
             tactic = Tactic::Other;
-        } else if rem > 1.4 {
+        } else if rem > 2.05 {
             aim = target;
             gas = false;
             tactic = Tactic::Other;
-        } else if !blind {
-            aim = atan2(rel.y + t.vy * 2.0, rel.x + t.vx * 2.0) + mem.side * 0.51;
+        } else {
+            let cut = intercept_route(s, t, &game.bodies, reach);
+            aim = cut.map_or_else(|| atan2(rel.y + t.vy * 2.0, rel.x + t.vx * 2.0), |r| r.a);
+            if diff(aim - rel.a, TAU).abs() < 0.3 {
+                aim += mem.side * 0.85;
+            }
             gas = true;
             tactic = Tactic::Other;
         }
@@ -203,7 +265,7 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
         aim = target;
         gas = true;
     }
-    if s.hull() == STATION && smart && !blind && !evade {
+    if s.hull() == STATION && smart && !blind && !evade && tactic == Tactic::Intercept {
         let armor = &s.armor[..s.sectors()];
         let most = armor.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let best = armor.iter().position(|a| *a == most).unwrap_or(0);
@@ -252,14 +314,14 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
             W9 => (d < 310.0 || blind) && s.energy > 38.0,
             W10 => {
                 if s.charge > 0.0 {
-                    s.charge < 1.0 || !aligned && d < q.r + 80.0
+                    s.charge < 1.0 || !aligned || d > q.r + 25.0
                 } else {
-                    d < 650.0
+                    !blind && d < q.r + 350.0
                 }
             }
             W11 => d < q.r && off < 1.0,
             W12 => d < q.r && diff(s.angle - rel.a, TAU).abs() > 2.7,
-            A16 => inbound.iter().any(|p| near(p) <= q.r) || d < q.r && s.energy > 44.0,
+            A16 => inbound.iter().any(|p| !p.is(A8) && near(p) <= q.r) || d < q.r && s.energy > 44.0,
             A11 => danger,
             A1 => s.cloak == 0.0 && d > 335.0 && s.energy > 65.0,
             A3 => {
@@ -268,10 +330,38 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
                 !blind && d < q.r && d > 120.0 && s.energy > reserve + q.drain * delay + 5.0
                     && (d < 900.0 || running || s.hull() == STATION || time % 3.0 < 1.0)
             }
-            A8 => !blind && d < q.r && off < 0.16,
-            A7 => d < q.r * 0.87 || inbound.len() >= 3,
+            A12 => {
+                !blind && !down(s.last, q.key) && s.hp < 0.2 * s.cfg().hp && d < q.r * 0.88 && game.reserves(i).next().is_some() && t.shield == 0
+            }
+            A13 => {
+                let strafe = smart && !blind && !evade && tactic == Tactic::Intercept && d < reach * 0.83 && off < 0.14 && s.energy > 20.0;
+                if strafe {
+                    keys &= !(TURNS | 1 << THRUST | 1 << REVERSE);
+                    keys |= 1 << if d < 125.0 { REVERSE } else if sin(time * 1.7) > 0.0 { LEFT } else { RIGHT };
+                }
+                strafe
+            }
+            A14 => !blind && s.lock_ticks == 0 && s.boost_ticks == 0 && s.energy < 20.0 && d > 790.0 && !danger,
+            A8 => !blind && t.immune == 0.0 && d < q.r && off < 0.16,
+            A7 => !blind && d < q.r * 0.87 || inbound.len() >= 3 || hostile.iter().any(|p| p.is(A8) && near(p) < 220.0),
             _ => !blind && d < q.r + 15.0 && aligned,
         };
+        if blind {
+            match q.id {
+                W9 => {}
+                W10 => fire = s.charge > 0.0,
+                A16 => fire = inbound.iter().any(|p| !p.is(A8) && near(p) <= q.r),
+                _ if q.id.is_weapon() => fire = false,
+                _ => {}
+            }
+        }
+        if q.id == W17 {
+            if s.energy >= q.e {
+                mem.save_for_shell = false;
+            } else if s.cool[W17 as usize] == 0.0 {
+                mem.save_for_shell = true;
+            }
+        }
         if matches!(q.id, W4 | A1) && down(s.last, q.key) {
             fire = false;
         }
@@ -281,10 +371,13 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
         if s.energy > 35.0 {
             mem.recover = false;
         }
-        if fire && (!mem.recover || s.charge > 0.0 || q.id == A11) {
+        let jammed = s.spin > 0.0 && !q.id.is_weapon();
+        let saving = mem.save_for_shell && q.id != W17 && !danger;
+        if fire && !jammed && !saving && (!mem.recover || s.charge > 0.0 || matches!(q.id, A11 | A12 | A14)) {
             keys |= 1 << q.key;
         }
     }
+    mem.strafing = s.gear().iter().any(|q| q.id == A13 && down(keys, q.key));
     keys
 }
 
