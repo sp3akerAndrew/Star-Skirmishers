@@ -79,6 +79,20 @@ Only do this while nobody plays. Clients with other rules than the server are re
 2. Run `build-web.ps1 -Public` and commit the four files in `dist/public` to the branch `rust-page` of the fork. That branch holds nothing else.
 3. Start the workflow "Web page" on the branch `multiplayer`. It publishes both pages together.
 
+### Publishing to Cloudflare Pages
+
+The workflow "Cloudflare page" (`cloudflare.yml`) builds the browser rust client on GitHub and publishes it to https://star-skirmishers.pages.dev. It needs no `rust-page` branch and also works from a private repository. It is not in use yet. The server stays on Maincloud.
+
+Set it up once:
+
+1. Make a free Cloudflare account. In its dashboard, select Workers & Pages, create a Pages project by drag and drop, name it `star-skirmishers`, and upload the folder `dist/public` from `build-web.ps1 -Public`. If the name is taken, Cloudflare adds a few letters to the address.
+2. Under Account API tokens, create a custom token with only the permission Account, Cloudflare Pages, Edit.
+3. In the GitHub repository, under Settings, Secrets and variables, Actions, add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The account ID is in the address of the Cloudflare dashboard. Everyone who can push to the repository can use these secrets.
+
+For each new version, publish the module first if the rules changed, then start the workflow from the Actions tab. It stops before publishing if the server has other rules. An earlier version can be brought back in the Cloudflare dashboard with "Rollback", as long as the server still has the same rules.
+
+Plans, preferences and key bindings are kept for each address, so they do not move from the old page to the new one.
+
 ## Differences from the JavaScript version
 
 - The rules give the same results to the last bit, including the random numbers and the sine and cosine.
