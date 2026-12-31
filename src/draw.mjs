@@ -75,33 +75,112 @@ function hot(x,y,w,h,fn){
 }
 let camera={x:0,y:0,z:1}
 
+// Close combat uses the midpoint. At long range follow one pilot along each
+// axis, so the midpoint has zero influence when the signed separation wraps.
 function viewport(game,seconds){
-  const [s,t]=game.ships
-  if(game.opts.practice){
-    camera.x=s.x;camera.y=s.y;camera.z=.50;return
-  }
-  const publicShips=game.ships.filter(q=>q.hp>0&&!q.exited&&(!hidden(q)||solo&&q.team===0))
-  if(!publicShips.length)return
-  const [a,b=a]=publicShips,d=frame(a,b)
-  const scale=Math.min(1.12,430/(Math.abs(d.x)+70),268/(Math.abs(d.y)+64))
-  const ease=1-Math.exp(-seconds*6)
-  camera.z=Math.min(scale,camera.z+(scale-camera.z)*ease)
+  const s=game.ships[0]
   const reset=camera.game!==game
   camera.game=game
-  // Bound camera lag during a wrap or reveal so both visible hulls stay in frame.
-  const follow=(now,mid,size,margin)=>{
-    const delta=diff(now-mid,size)
-    return wrap(mid+clamp(delta*(reset?0:1-ease),-margin,margin),size)
+  if(game.opts.practice){
+    // Track the nearest equivalent coordinates. Wrapping the camera itself
+    // moves the parallax background by an entire map in a single frame.
+    camera.x=reset?s.x:camera.x+diff(s.x-camera.x,W)
+    camera.y=reset?s.y:camera.y+diff(s.y-camera.y,H)
+    camera.z=.50
+    return
   }
-  camera.x=follow(camera.x,a.x+d.x/2,W,236/camera.z-Math.abs(d.x)/2)
-  camera.y=follow(camera.y,a.y+d.y/2,H,146/camera.z-Math.abs(d.y)/2)
+  const visible=game.ships.filter(q=>q.hp>0&&!q.exited&&(!hidden(q)||solo&&q.team===0))
+  const obscured=visible.length<2&&game.ships.every(q=>q.hp>0&&!q.exited)
+  const cloakZoom=.30*3000/W
+  if(!visible.length){
+    if(obscured)camera.z+=(cloakZoom-camera.z)*(1-Math.exp(-seconds*4))
+    return
+  }
+  const [a,b=a]=visible
+  let target=obscured?cloakZoom:1.12,limit=1.12
+  for(const [key,size,span,pad,screen] of [['x',W,430,70,540],['y',H,268,64,360]]){
+    const sep=diff(b[key]-a[key],size),distance=Math.abs(sep),ratio=distance/size
+    const choice='anchor'+key
+    // Lock the slower pilot for this pass. Never change focus mid-crossing.
+    if(reset||ratio<=.20)camera[choice]=null
+    if(ratio>.20&&camera[choice]==null)
+      camera[choice]=Math.abs(a['v'+key])<=Math.abs(b['v'+key])?0:1
+    const u=clamp((ratio-.20)/.27,0,1)
+    const weight=u*u*(3-2*u),offset=sep*(1-weight)/2
+    const focus=camera[choice]?b[key]-offset:a[key]+offset
+    const lag=diff(camera[key]-focus,size)
+    camera[key]=reset?focus:camera[key]-lag*(1-Math.exp(-seconds*8))
+    // Ease from the combat zoom to the full axis. A smooth lower bound
+    // avoids a sudden zoom stop as the crossing ship approaches the edge.
+    const fit=span/(distance*(1+weight)+pad),wide=screen/size
+    const blend=Math.max(0,.045-Math.abs(fit-wide))
+    target=Math.min(target,Math.max(fit,wide)+blend*blend/.18)
+    const far=Math.max(Math.abs(diff(a[key]-camera[key],size)),Math.abs(diff(b[key]-camera[key],size)))
+    const margin=18*(1-weight)
+    limit=Math.min(limit,(screen/2-margin)/Math.max(1,far))
+  }
+  const rate=target<camera.z?8:4.1
+  camera.z=reset?target:Math.min(limit,camera.z+(target-camera.z)*(1-Math.exp(-seconds*rate)))
 }
 
-function point(s){return [Math.round(270+diff(s.x-camera.x,W)*camera.z),Math.round(180+diff(s.y-camera.y,H)*camera.z)]}
-
-function shipSprite(f,id,x,y,w,h,rotation=0){
- const idx=17+4*hullOrder.indexOf(id)+f,im=sprites[idx]
+// One projection per object, including the exact frame of a wrap.
+function point(s){
+ return [Math.round(270+diff(s.x-camera.x,W)*camera.z),Math.round(180+diff(s.y-camera.y,H)*camera.z)]
+}
+function chargeHue(u){return u>=1?'#238cff':u>=.5?'#d37aff':'#ff831f'}
+function shipSprite(f,id,x,y,w,h,rotation=0,gray=false){
+ const idx=(gray?31:17)+4*hullOrder.indexOf(id)+f,im=sprites[idx]
  sprite(idx,x,y,w*im.width/hulls[id].w,h*im.height/hulls[id].h,rotation)
+}
+// Sprite coordinates in the unrotated art: aft ports, left edge ports
+// (mirrored on the right), and forward ports. Each row matches art/17..28.
+const nozzles=[
+ [[[6,58],[9,58],[12,58]],[[2,18],[1,38]],[[7,0],[11,0]]],
+ [[[7.5,58],[14.5,58]],[[6,18],[1,43]],[[8,8],[14,8]]],
+ [[[9,58],[13,58]],[[1,22],[4,41]],[[6,3],[16,3]]],
+ [[[8,52],[14,52]],[[2,25],[0,44]],[[9,5],[13,5]]],
+ [[[26.5,37],[37.5,37]],[[5,22],[0,28]],[[24,12],[40,12]]],
+ [[[20,38],[32,38],[44,38]],[[3,24],[0,30]],[[25,15],[39,15]]],
+ [[[14,34],[50,34]],[[1,19],[5,25]],[[19,13],[45,13]]],
+ [[[7,37],[49,37]],[[0,20],[1,28]],[[6,7],[50,7]]],
+ [[[20,50],[25,50],[30,50]],[[1,19],[0,31]],[[13,4],[37,4]]],
+ [[[20,50],[25,50],[30,50]],[[0,18],[0,31]],[[14,3],[36,3]]],
+ [[[22,50],[28,50]],[[1,18],[0,30]],[[14,13],[36,13]]],
+ [[[21,42],[27,42]],[[3,12],[2,34]],[[11,2],[37,2]]]
+]
+function jetArt(s,fac,time,z){
+ const idx=4*hullOrder.indexOf(s.id)+fac,im=sprites[17+idx]
+ const [aft,edgePorts,nose]=nozzles[idx],w=im.width,h=im.height
+ const left=-Math.round(w*z/2),top=-Math.round(h*z/2),sw=Math.round(w*z),sh=Math.round(h*z)
+ const colors=['#64baff','#ff602d','#9beb3d','#bc69ff'],outer=colors[fac]
+ function jet(x,y,a,power,aux){
+   ctx.save()
+   ctx.translate(left+x*sw/w,top+y*sh/h);ctx.rotate(a)
+   const strength=aux ? .68 : 1
+   const width=Math.max(.86,z*(aux?3:s.id===0?2.4:4))
+   if(aux&&z>.39){
+     ctx.fillStyle='#45546b';ctx.fillRect(-width*.68,-2*z,width*1.36,2.8*z)
+     ctx.fillStyle=outer;ctx.fillRect(-width*.42,-z,width*.84,1.4*z)
+   }
+   if(power){
+     const length=Math.max(2.2,z*strength*(15+2.8*(s.build.levels.s1||0)+2*Math.sin(time*41+x)+Math.sin(79*time+y))*(s.omni&&s.build.levels.a13===4?1.35:1))
+     for(const [size,reach,c] of [[1,1,outer],[.72,.72,fac===1?'#ffbd3c':factions[fac].color],[.46,.42,'#fffde6']]){
+       const d=Math.max(.6,width*size)
+       ctx.fillStyle=c
+       ctx.fillRect(-d/2,-.9,d,length*reach*.63+1)
+       ctx.fillRect(-d*.29,length*reach*.6,d*.58,length*reach*.4)
+     }
+   }
+   ctx.restore()
+ }
+ if(s.thrust&&!s.jump)for(const [x,y] of aft)jet(x,y,0,true,false)
+ if(s.build.levels.a13){
+   for(const [x,y] of nose)jet(x,y,PI,s.drive<0,true)
+   for(const [x,y] of edgePorts){
+     jet(x,y,PI/2,s.strafe>0,true)
+     jet(w-x,y,-PI/2,s.strafe<0,true)
+   }
+ }
 }
 function pilotArt(s,time){
   if(s.exited)return
@@ -110,14 +189,15 @@ function pilotArt(s,time){
     if(own||s.build.levels.a1<4&&Math.sin(time*12)>-.4){
       const [x,y]=point(s)
       ctx.save();ctx.globalAlpha=own?.62:.18
-      if(own)ctx.filter='grayscale(1) brightness(1.45)'
-      shipSprite(faction[s.team?1:0],s.id,x,y,s.cfg.w*camera.z,s.cfg.h*camera.z,s.angle+PI/2)
+
+      shipSprite(faction[s.team?1:0],s.id,x,y,s.cfg.w*camera.z,s.cfg.h*camera.z,s.angle+PI/2,own)
       ctx.restore()
     }
     return
   }
   const integrity=s.hp/s.cfg.hp*100
   const [x,y]=point(s),z=camera.z,h=s.cfg.h*z,w=s.cfg.w*z
+  if(x<-45||x>585||y<-45||y>405)return
   // A short double wake follows the actual drift, even if the pilot turns to fire.
   if(s.wake>0){
     const v=Math.hypot(s.vx,s.vy)||1,u=s.vx/v,w=s.vy/v
@@ -140,6 +220,12 @@ function pilotArt(s,time){
       star(x+r*Math.sin(a),y+r*Math.cos(a),3,ice)
     }
     circle(x,y,8+6*s.jump,ice);label(s.jump.toFixed(1),x,y-h/2-12,white)}
+  if(s.spin){
+    for(let j=0;j<3;j++){
+      const a=time*7+j*TAU/3,d=6+Math.max(w,h)*.5
+      star(x+Math.cos(a)*d,y+Math.sin(a)*d,2,ice)
+    }
+  }
   if(s.shield||s.guard)circle(x,y,Math.max(w,h)*.61+2,s.guard?gold:ice)
 
   if(integrity<26)for(let j=0;j<5;j++){
@@ -151,25 +237,24 @@ function pilotArt(s,time){
   ctx.save();ctx.translate(x,y);ctx.rotate(s.angle+PI/2)
   if(s.ram){
     const reach=s.gear.find(q=>q.id==='w15').r*z*Math.min(1,s.ram*9)
+    ctx.save();ctx.scale(.68*z,1)
     rect(-4,-reach,8,reach,'#4e5c6f');rect(-2,-reach,3,reach,'#cedae2')
     for(const u of [-5,4])rect(u,-reach*.76,2,reach*.68,'#879bb1')
-    rect(-9,-reach-3,18,6,'#7b8c98');rect(-9,-reach-4,18,2,white);rect(-4,-reach,8,2,gold)
+    rect(-9,-reach-3,18,6,'#7b8c98');rect(-9,-reach-4,18,2,white);rect(-4,-reach,8,2,gold);ctx.restore()
   }
   if(s.charge){
-    circle(0,-h/2,3+9*z*s.charge,s.charge===1?'#238cff':'#ed6724',true)
-    circle(0,-h/2,2+6*z*s.charge,s.charge===1?'#ffffff':gold,true)
+    circle(0,-h/2,3+9*z*s.charge,chargeHue(s.charge),true)
+    circle(0,-h/2,2+6*z*s.charge,s.charge===1?'#ffffff':s.charge>=.5?'#ffe5ff':gold,true)
   }
   const fac=faction[s.team?1:0],trim=factions[fac].color
-  if(s.thrust&&!s.jump){
-    const ports=s.id===0?(s.build.levels.s1===4?[-6,-2,2,6]:[-3,3]):s.id===1?[-3,3]:[[-9,9],[-15,0,15],[-18,18],[-21,21]][fac]
-    for(const port of ports){
-      const d=port*z,b=h*(s.id===0&&fac===3?.35:s.id===2&&fac===2?.31:.414),l=(12+4*(s.build.levels.s1||0)+Math.random()*9)*z
-      rect(d-2*z,b,4*z,l*.8,trim);rect(d-z,b,Math.max(1,2*z),l,side(s.team));rect(d-z,b+z,2*z,l*.6,white)
-    }
-  }
+  if(s.thrust||s.build.levels.a13)jetArt(s,fac,time,z)
   shipSprite(fac,s.id,0,0,w,h)
+  if(fac===3&&s.id===1&&z<.65){
+    const b=-Math.round(24*z)
+    rect(-1,b,2,2,'#fff4ff');rect(-2,b+2,4,1,'#d87bff')
+  }
   if(s.build.w.includes('w6')){
-    ctx.save();ctx.rotate(s.turret-s.angle-PI/2);ctx.scale(Math.max(.65,z),Math.max(.65,z))
+    ctx.save();ctx.rotate(s.turret-s.angle-PI/2);ctx.scale(z,z)
     const recoil=(s.cool.w6||0)>.15?2:0
     circle(0,0,6,'#263341',true);circle(0,0,5,'#8392a1',true);circle(0,0,4,'#384759',true)
     rect(-3,-3,8,2,trim);rect(-3,2,8,2,trim);rect(1-recoil,-1,13,3,'#84919c')
@@ -181,7 +266,7 @@ function pilotArt(s,time){
     rect(u,v,3,3,'#342a30');if(integrity<52&&Math.sin(time*34+i)>.4)rect(u,v,2,2,i%2?gold:red)
   }
   ctx.restore()
-  if((state==='fight'||state==='resolve')&&!s.dummy&&mode!=='academy'){
+  if(x>=0&&x<=540&&y>=0&&y<=360&&(state==='fight'||state==='resolve')&&!s.dummy&&mode!=='academy'){
     const mark=pilotName(s.team),y0=clamp(y-Math.max(w,h)*.56-16,2,345),x0=clamp(x,13,526)
     const width=mark.length*6+5
     rect(x0-width/2,y0,width,11,'#010518ce');label(mark,x0,y0+2,side(s.team))
@@ -217,7 +302,6 @@ function battle(game,sec){
       const y=20+i*13
       rect(165,y-2,210,11,'#050910db');label(text,270,y,side(q.team))
     })
-    label((game.after/120).toFixed(1),270,49,gold)
   }
   if(game.opts.practice){
     if(game.ships[0].hp<=0)label(game.opts.respawn?'REBUILDING':'ESC TO REFIT',270,164,gold,2)
@@ -237,9 +321,21 @@ function paintWorld(game,mini){
     let [x,y]=point(p),a=Math.atan2(p.vy,p.vx)
     ctx.save();ctx.translate(x,y);ctx.rotate(a)
     if(p.id==='w9'){
-      circle(0,0,5,'#424b57',true);rect(-3,-3,7,7,'#9da9b3')
-      for(let k of [-5,4])rect(k,-2,2,5,factions[faction[p.owner?1:0]].color)
-      rect(-2,-2,5,5,dark);rect(-1,-1,3,3,Math.sin(p.age*9)>0?red:'#a42b2b')
+      const size=Math.max(.41,z*.87)
+      ctx.scale(size,size)
+      const rim=['#71d6ff','#ff4235','#92eb43','#c876ff'][faction[p.owner?1:0]]
+      const lit=Math.sin(p.age*(p.chase?24:8))>0?1:0
+      for(let j=0;j<4;j++){
+        rect(-2,-8,4,5,rim);rect(-1,-8,2,2,white);ctx.rotate(PI/2)
+      }
+      circle(0,0,6,rim,true);circle(0,0,4,'#102333',true)
+      rect(-2,-2,4,4,lit?'#ff2821':'#7b1315')
+      if(lit)rect(-1,-1,2,2,'#ff8277')
+      if(p.chase)rect(-10,-1,4+lit*2,2,gold)
+    }else if(p.id==='w17'){
+      ctx.scale(Math.max(.35,z),Math.max(.35,z))
+      rect(-32,-1,29,2,'#ff6b2a');rect(-19,-1,18,2,gold)
+      rect(-6,-3,10,6,'#b36936');rect(-4,-2,11,4,'#ffe394');rect(2,-1,7,2,white)
     }else if(p.id==='w11'){
       const R=Math.max(3,z*(6+13*Math.max(0,1-p.age/p.life)))
       circle(0,0,R,p.faded?'#7c48bf66':'#c258ff77',true);circle(0,0,R*.72,p.faded?'#673394':'#ba57ff',true)
@@ -247,7 +343,7 @@ function paintWorld(game,mini){
     }else if(p.id==='a8'){
       for(let j=0;j<14;j++)rect(5-j,Math.sin(j*1.5+clock*36)*2,2,2,j%3?'#32fbff':white)
     }else if(p.id==='w10'||p.id==='w4'){
-      circle(0,0,Math.max(3,p.r*z),p.id==='w10'?p.full?'#238cff':gold:p.id==='w4'?ice:p.faded?'#572d8c':'#cc64ff',true);circle(0,0,Math.max(1,p.r*z*.55),p.faded?'#9450bf':white,true)
+      circle(0,0,Math.max(3,p.r*z),p.id==='w10'?chargeHue(p.chargeFraction??0):p.id==='w4'?ice:p.faded?'#572d8c':'#cc64ff',true);circle(0,0,Math.max(1,p.r*z*.55),p.faded?'#9450bf':white,true)
       if(p.id==='w4'&&game.ships.some(s=>s.team!==p.owner&&!hidden(s)&&frame(s,p).d<85))circle(0,0,8,white)
     }else if(p.id==='w1'||p.id==='w12'){
       const aft=p.id==='w12'
@@ -260,6 +356,11 @@ function paintWorld(game,mini){
       rect(-r*3,-1,r*3,3,red);rect(-2*r,-2,r*2,4,gold)
       for(let j=-r;j<=r;j++){let w=Math.sqrt(r*r-j*j);rect(-w,j,2*w,1,'#ff7626')}
       rect(-r*.78,-r*.78,1.56*r,1.56*r,gold);rect(-r*.5,-r*.5,r,r,white)
+    }else if(p.id==='w7'){
+      const radius=Math.max(1.35,p.r*z)
+      rect(-radius*2.6,-.5,2*radius,1,side(p.owner))
+      circle(0,0,radius,side(p.owner),true)
+      circle(0,0,Math.max(.8,radius*.60),white,true)
     }else if(p.id==='w14'){rect(-2,0,3,1,side(p.owner));rect(0,0,1,1,white)}else{rect(-4,0,6,2,side(p.owner));rect(0,0,3,2,white)}
     ctx.restore()
   }
@@ -283,7 +384,27 @@ function paintWorld(game,mini){
   ctx.globalAlpha=1
   for(const w of game.waves)if(w.r>0){
     const [x,y]=point(w),r=w.r*z
-    if(w.visual)circle(x,y,r,red)
+    if(w.id==='a12'){
+      const progress=w.r/w.max
+      ctx.save()
+      // A hot pressure front with irregular tongues of fire and radial sparks.
+      ctx.globalAlpha=(1-progress)**.45
+      ctx.lineWidth=Math.max(2,z*11*(1-progress))
+      circle(x,y,r,'#ff281a')
+      ctx.lineWidth=Math.max(1,2*z);circle(x,y,r*.98,'#ffb142')
+      for(let i=0;i<94;i++){
+        const a=i*TAU/94,seed=Math.sin(47*i+1)**2
+        const d=r*(.74+.24*seed)
+        ctx.save();ctx.translate(x,y);ctx.rotate(a)
+        const reach=(.05+seed*.26)*r,thick=Math.max(1,z*(1-progress)*(3+seed*7))
+        rect(d-reach,-thick/2,reach,thick,i%3?'#e54115':'#ff7514')
+        rect(d-reach*.6,-thick*.27,reach*.6,Math.max(1,thick*.54),i%4?'#ffae24':'#ffed92')
+        if(i%3===0)rect(d+4*z,-1,Math.max(1,reach*.14),1,'#fff1a1')
+        ctx.restore()
+      }
+      if(progress<.47)circle(x,y,(.47-progress)*w.max*z*.6,'#fff7cc',true)
+      ctx.restore()
+    }else if(w.visual)circle(x,y,r,red)
     else {ctx.save();ctx.lineWidth=Math.max(2,z*12);circle(x,y,r,'#307cee77');ctx.lineWidth=2;circle(x,y,r,ice);ctx.restore()}
   }
   for(let s of game.ships)if(s.hp>0)pilotArt(s,game.time)
@@ -301,12 +422,13 @@ const fullName=i=>mode==='online'?online.names[i]:pilotName(i)
 const dim='#a0afc2',jade='#87f79e',paper='#e6d8b9',orange='#ffb452'
 
 function circle(x,y,r,color,fill=false){
+  if(!(r>0))return
   ctx.beginPath();ctx.arc(x,y,r,0,TAU)
   if(fill){ctx.fillStyle=color;ctx.fill()}else{ctx.strokeStyle=color;ctx.stroke()}
 }
 
 function shortName(id){
-  return ({w1:'MISSILE',w2:'FUSION',w3:'AUTO LASER',w4:'FRAG',w6:'TURRET',w7:'SCATTER',w8:'FLAME',w9:'MINES',w10:'CHARGE',w11:'PLASMA',w12:'REAR',w13:'BEAM',w14:'TWINS',w15:'RAM',a16:'PT DEF',a1:'CLOAK',a3:'TRACTOR',a7:'RING',a8:'DISRUPT',a11:'BARRIER'})[id]
+  return ({w17:'HOWITZER',w1:'MISSILE',w2:'FUSION',w3:'AUTO LASER',w4:'FRAG',w6:'TURRET',w7:'SCATTER',w8:'FLAME',w9:'MINES',w10:'CHARGE',w11:'PLASMA',w12:'REAR',w13:'BEAM',w14:'TWINS',w15:'RAM',a16:'PT DEF',a1:'CLOAK',a3:'TRACTOR',a7:'REPULSOR',a8:'DISRUPT',a11:'BARRIER',a12:'DETONATE',a13:'OMNI',a14:'SUPERCHG'})[id]
 }
 
 function txt(t,x,y,col=white,size=2,align='left'){label(String(t).toUpperCase(),x,y,col,size,align)}
@@ -328,13 +450,33 @@ function deepSpace(){
   rect(0,0,1280,720,v)
 }
 
-function logo(id,x,y,k=1){
-  ctx.save();ctx.globalCompositeOperation='lighten'
-  if(id>=2){
-    ctx.translate(x+158*k,y+12*k);ctx.scale(k,k)
-    label(names[id],0,0,factions[id].color,6,'center',1,1)
-    rect(-133,49,266,2,factions[id].color);ctx.restore();return
+function insignia(id,x,y,k=1){
+  if(id<2){
+    // Use the original star and rising sun from their wordmarks.
+    ctx.save();ctx.globalCompositeOperation='lighten'
+    if(id===0)ctx.drawImage(sprites[10],44,5,103,64,x-13*k,y-8*k,26*k,16*k)
+    else ctx.drawImage(sprites[11],56,7,123,57,x-13*k,y-6*k,26*k,12*k)
+    ctx.restore();return
   }
+  const rows=id===2?[
+    '.....x.....','....xxx....','....xxx....','.xx..x..xx.','x..x.x.x..x',
+    'x...xxx...x','.....x.....','...xxxxx...','....xxx....','.....x.....','.....x.....'
+  ]:[
+    '.....x.....','....x.x....','...x...x...','..x.....x..','.x.......x.',
+    'xxxxxxxxxxx','.x...x...x.','..x..x..x..','...x.x.x...','....xxx....','.....x.....'
+  ]
+  rows.forEach((row,j)=>[...row].forEach((c,i)=>{if(c!=='.')rect(x+(i-5)*k,y+(j-5)*k,k,k,c==='o'?white:factions[id].color)}))
+}
+function logo(id,x,y,k=1){
+  if(id>=2){
+    // Draw the crest and lettering on integral pixel boundaries at every UI scale.
+    const step=Math.max(1,Math.round(5*k)),height=11*step
+    const col=Math.round(x+(60*k-height)*.5),row=Math.round(y+(65*k-height)*.5)
+    insignia(id,col+5*step,row+5*step,step)
+    ctx.drawImage(sprites[id+27],Math.round(x+72*k),Math.round(y),Math.round(244*k),Math.round(64*k))
+    return
+  }
+  ctx.save();ctx.globalCompositeOperation='lighten'
   const width=id?316:414
   ctx.drawImage(sprites[10+id],id?46:41,5,width,65,x,y,width*k,65*k)
   ctx.restore()
@@ -346,11 +488,6 @@ function home(){
   const shade=ctx.createLinearGradient(822,353,1090,758)
   shade.addColorStop(0,'#02031100');shade.addColorStop(.42,'#02021760');shade.addColorStop(1,'#01010aea')
   rect(0,280,1280,440,shade)
-  factions.forEach((f,i)=>{
-    label(f.name,143+273*i,32,f.color,3,'center',.8,1)
-    if(i<3)rect(280+273*i,33,2,19,edge)
-  })
-  rect(47,76,1170,2,'#324768')
   const chrome=['#edffff','#cee6f5','#b7ddff','#6ba9d6','#fef9da','#f3b458','#e77332']
   label('STAR',61,113,white,8,'left',2,2)
   label('SKIRMISHERS',46,194,'#582e27',12,'left',3,2)
@@ -373,7 +510,7 @@ function home(){
   })
   feedbackMenu()
   rect(0,680,1280,40,'#030612');rect(30,680,1220,2,paper)
-  txt('2264',39,693,paper);txt('V 1.11',1240,693,paper,2,'right')
+  txt('2264',39,693,paper);txt('V 1.13',1240,693,paper,2,'right')
   if(hot(515,683,250,37,mute))rect(539,689,202,24,edge)
   label('M / SOUND '+(soundOn?'ON':'OFF'),640,694,dim,2)
 }

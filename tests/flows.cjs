@@ -19,7 +19,7 @@ class AudioContext{
  createBuffer(n,len){return {getChannelData:()=>new Float32Array(len)}}
 }
 const document={createElement:()=>createCanvas(1,1),querySelector:s=>s==='canvas'?cvs:{classList:{toggle(){}},remove(){}},querySelectorAll:()=>[]},window={AudioContext},requestAnimationFrame=f=>cb=f
-const test=fs.readFileSync('Star_Skirmishers_1.11.html','utf8').split('<script type=module>')[1].split('</script>')[0]
+const test=fs.readFileSync('Star_Skirmishers_1.13.html','utf8').split('<script type=module>')[1].split('</script>')[0]
 const render=(ms=16)=>cb(t+=ms)
 const save=f=>{render();if(process.env.SS_CAPTURE)fs.writeFileSync('/tmp/'+f+'.png',cvs.toBuffer('image/png'))}
 const assertState=(x,y)=>assert.equal(x,y)

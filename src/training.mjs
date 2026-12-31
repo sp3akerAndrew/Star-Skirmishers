@@ -46,8 +46,8 @@ function lessonStart(i){
   if(i!==7)t.dummy=true
   if(i===1)t.hp=24
   if(i===3){
-    place(s,980,805);place(t,1550,805);t.dummy=true
-    game.bodies.push({x:1160,y:805,type:9,hp:24,r:17,g:0,vx:0,vy:0})
+    place(s,W/2-520,H/2-160);place(t,W/2+50,H/2-160);t.dummy=true
+    game.bodies.push({x:W/2-340,y:H/2-160,type:9,hp:24,r:17,g:0,vx:0,vy:0})
   }
   if(i===4){place(t,1290,955,PI);s.invincible=true}
   if(i===6){place(t,1180,955,PI);t.dummy=false;left.ships[0].name='CADET'}
@@ -101,14 +101,14 @@ function trainStep(input){
   if(i===2){if(s.energy<25)u.stage=1;if(u.stage&&s.energy>=75)return passLesson()}
   if(i===3){
     if(!game.bodies.some(o=>!o.g)&&!u.stage){
-      u.stage=1;place(s,1130,775,0,160)
+      u.stage=1;place(s,W/2-370,H/2-190,0,160)
     }
     if(s.wake>0)return passLesson()
   }
   if(i===4){
     if(!u.stage&&s.armor.some(v=>v<4))u.stage=1
     if(u.stage===1&&s.armor.filter(v=>v<4).length>1)u.stage=2
-    if(u.stage===2&&game.events.some(e=>e.kind==='spark'))return passLesson()
+    if(u.stage===2&&game.events.some(e=>e.kind==='detonate'&&e.item==='w1'))return passLesson()
   }
   if(i===6&&game.need.includes(0)&&s.hp>0)return deployScreen(0,true)
   if(i===7&&t.hp<=0&&s.hp>0)return passLesson()
@@ -130,44 +130,54 @@ function trainingHUD(){
   label(messages[i][stage],542,55,white,2)
 }
 const tactics={
+ w17:'Aim into your drift to brake. Repeat to reverse.',
  w1:'Lead the target until guidance unlocks at level 3.',
- w2:'Close the gap before firing this heavy bolt.',
- w3:'Hold while circling. It can track behind your ship.',
+ w2:'Outrange Twin Guns. Fusion burns through light fire.',
+ w3:'Firing still costs energy beyond laser range.',
  w4:'Tap again near a target to detonate the shell.',
  w6:'Circle an opponent while the gun tracks independently.',
  w7:'Shoot point blank to land more pellets.',
  w8:'Follow a slow target through a turn to keep it burning.',
- w9:'Lay a trap along a likely route past the planet.',
- w10:'Release on blue for a full charge or fire early.',
+ w9:'Drop mines astern. At zero, replace the oldest.',
+ w10:'Orange to violet at half. Blue means full charge.',
  w11:'Force slow ships to turn. Old plasma deals half damage.',
  w12:'Punish a pursuer. Turn back when it breaks away.',
  w13:'Keep your nose on the target. There is no flight delay.',
  w14:'Use short bursts to strip directional shields.',
- w15:'Strike after a flyby for more closing speed.',
+ w15:'Drive straight in. A slow jab does little damage.',
  a16:'Zap a missile or a small rock. Beams get through.',
- a1:'Break a guidance lock. Firing a weapon reveals you.',
+ a12:'Tap three times to detonate. Jump to disarm.',
+ a13:'Hold and steer to strafe. Use reverse to brake.',
+ a14:'Start at low power. Stay clear while recharging.',
+ a1:'III loses the timer. IV also removes the flicker.',
  a3:'Pull a light ship closer or spoil its flyby.',
- a7:'Time the wave to clear incoming fire.',
- a8:'Spin an opponent to interrupt a firing pass.',
+ a7:'Break rocks. Weaken plasma or stop a fading shot.',
+ a8:'Disable abilities and force a turn for six seconds.',
  a11:'Hold just before impact. Release to recover energy.'
 }
-let preview=null
+let preview=null,previewStart=0
 function demo(id,x,y,w,h){
-  const now=clock%3.8
+  // Start at frame zero on selection. Never simulate a whole preview in
+  // the input frame, including when returning from a long pause.
+  if(!preview||preview.key!==id)previewStart=clock
+  const elapsed=clock-previewStart
+  const now=id==='a14'?elapsed*3%13:id==='w10'?elapsed*2.25%8.6:elapsed%3.8
   if(!preview||preview.key!==id||now<preview.last){
     const g=duel([outfit(0,id),outfit(2,'w1')],[0,0],337,{planet:false,rocks:0})
     const [a,b]=g.ships
-    const distance=({w15:90,w8:100,w3:155,w7:182,a7:150,w9:165})[id]||305
+    const distance=({w15:90,w8:100,w3:296,w7:182,a7:150,w9:165,a12:142})[id]||305
     place(a,100,400,['w12','w9'].includes(id)?PI:0,id==='w15'?65:0)
-    place(b,100+distance,400,PI,id==='w9'?-60:0,id==='w11'?41:0)
+    place(b,100+distance,400,PI,id==='w9'?-60:id==='w3'?-74:0,id==='w11'?41:id==='w3'?22:0)
     a.invincible=b.invincible=true
     preview={g,key:id,last:0}
   }
   const p=preview,g=p.g
   p.last=now
-  while(g.time<now&&!g.done&&!g.need.length){
+  for(let n=0;g.time<now&&!g.done&&!g.need.length&&n<48;n++){
     const a=[],b=[],t=g.time
-    a[id[0]==='a'?7:3]=t>.3&&(id==='w10'?t<2.5:id==='w4'?t<.42||t>.95&&t<1.03:id==='a16'?t>.85&&t<1.25:id==='w9'?t<.5:t<2.55)
+    a[id[0]==='a'?7:3]=t>.3&&(id==='w10'?t<7.35:id==='w4'?t<.42||t>.95&&t<1.03:id==='a16'?t>.85&&t<1.25:id==='w9'?t<.5:t<2.55)
+    if(id==='a12')a[7]=[.35,.85,1.35].some(at=>Math.abs(t-at)<.025)
+    if(id==='a13'){a[1]=t<.75;a[2]=t>=.75&&t<1.6;a[11]=t>1.65&&t<2.2}
     b[3]=['a16','a11','a7'].includes(id)&&t>.42&&t<.6
     g.step([a,b]);g.events.length=0
   }
@@ -176,4 +186,10 @@ function demo(id,x,y,w,h){
   ctx.translate(x+w/2,y+h/2);ctx.scale(w/425,w/425);ctx.translate(-270,-180)
   const old=camera;camera={x:250,y:400,z:1}
   paintWorld(g,true);camera=old;ctx.restore()
+  if(id==='a14'){
+    const s=g.ships[0],v=s.energy/s.cfg.bat
+    rect(x+7,y+h-13,w-14,6,'#2e3649')
+    rect(x+7,y+h-13,(w-14)*v,6,s.boostTicks?jade:red)
+    label(s.lockTicks?'EMPTY '+Math.ceil(s.lockTicks/120)+'S':s.boostTicks?'REGEN +25%':'BATTERY',x+w/2,y+6,s.boostTicks?jade:white,w>200?2:1)
+  }
 }

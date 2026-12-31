@@ -1,10 +1,10 @@
-# Star Skirmishers 1.11
+# Star Skirmishers 1.13
 
 A local space duel for one pilot against a CPU or two pilots sharing a keyboard. Build a fleet, choose the lead ship privately and fight up to five standard skirmishes. The first faction selection screen allows both sides to choose the same faction.
 
 ## Play
 
-Open **Star_Skirmishers_1.11.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
+Open **Star_Skirmishers_1.13.html** in a modern desktop browser. The standalone file includes the game code and art. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.
 
 Select Local Play, choose an opponent and pick factions. Choose a hull and install at least one weapon. Point Defense is an ability. Select Ready, confirm the lead, then Begin Skirmish. Press Tab for controls. An introductory flight course and Sandbox are also available.
 

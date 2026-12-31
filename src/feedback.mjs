@@ -1,6 +1,6 @@
 // Bug reports, and the debug log of a fight that is sent if the player allows it. Both go to the game server, into
 // tables that other players cannot read. Neither says who sent it.
-const about={client:'js',version:'1.11 '+build}
+const about={client:'js',version:'1.13 '+build}
 
 // The log of the current fight, online or against the computer: [ms, kind, ...details], oldest first. Kinds are
 //   key: action, 0 released / 1 pressed / 2 held but ignored, screen, ms from the key press until the game handled it
@@ -9,7 +9,7 @@ const about={client:'js',version:'1.11 '+build}
 //     server time in seconds. Four times a second, and whenever those two keys differ.
 //   event: name, details
 let allowLogging=getLocal('logging',false)===true,journal=[],newsAt=0
-const actions=['thrust','left','right','weapon 1','weapon 2','weapon 3','weapon 4','ability 1','ability 2','jump','ability 3']
+const actions=['thrust','left','right','weapon 1','weapon 2','weapon 3','weapon 4','ability 1','ability 2','jump','ability 3','reverse']
 const maxLog=65536
 function toggleLogging(){allowLogging=!allowLogging;storeLocal('logging',allowLogging);journal=[];lag=newLag()}
 const watched=()=>['launch','fight'].includes(state)&&(mode==='online'||solo&&['standard','custom'].includes(mode))
@@ -34,7 +34,7 @@ function logNews(step,used,sent,...more){
 let steps=0,lastMask=0
 function logSteps(row){
   if(!allowLogging||!watched())return
-  const mask=row.slice(0,11).reduce((all,down,k)=>down?all|1<<k:all,0)
+  const mask=row.slice(0,keyCount).reduce((all,down,k)=>down?all|1<<k:all,0)
   if(mask!==lastMask||!steps)logged('step',steps,mask)
   lastMask=mask;steps++
 }

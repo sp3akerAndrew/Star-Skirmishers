@@ -91,22 +91,22 @@ it('plays a full five-skirmish match with the right income, then a rematch', () 
   expect(base(ann).cash).toBe(1000);
 });
 
-it('replays mutual destruction with no income and no purchases', () => {
+it('counts a tie for nobody, and plays on until somebody has won', () => {
   begin();
-  submit(ann, [...starter, buy(1, 0), add(1, 'w6')]); submit(bob, starter);
-  const before = base(ann);
+  submit(ann, starter); submit(bob, starter);
   finish(-1);
-  expect(view(ann, server.myMatch)).toMatchObject({ replaying: true });
-  expect(history(ann)).toEqual([]);
-  expect(base(ann)).toEqual(before);
-  expect(() => submit(ann, [add(0, 's1')])).toThrow('NO PURCHASES');
-  submit(ann, [], 1); submit(bob);
-  expect(phase(ann)).toBe('fight');
-  expect(view(ann, server.myFleet).lead).toBe(1);
-  finish(1);
+  expect(phase(ann)).toBe('results');
+  expect(history(ann)).toEqual([2]);
   for (const p of [ann, bob]) call(p, server.nextSkirmish);
-  expect(view(ann, server.myMatch).replaying).toBe(false);
-  expect(base(ann).cash).toBe(before.cash + 1000);
+  expect([base(ann).cash, base(bob).cash]).toEqual([1650, 1650]);
+  for (const winner of [0, 1, 0, 1] as const) {
+    submit(ann); submit(bob); finish(winner);
+    for (const p of [ann, bob]) call(p, server.nextSkirmish);
+    expect(phase(ann)).toBe('design');
+  }
+  submit(ann); submit(bob); finish(0);
+  for (const p of [ann, bob]) call(p, server.nextSkirmish);
+  expect(phase(ann)).toBe('factions');
 });
 
 it('rejects illegal designs and leaves the fleet unchanged', () => {
