@@ -76,7 +76,7 @@ A row does not say who sent it. `sender` counts what each player sent, for the l
 Only do this while nobody plays. Clients with other rules than the server are refused, so publish the server and the page one right after the other.
 
 1. Build the module like `publish.ps1` does, and publish it with `--server maincloud` and the login of the owner. A change to what a table holds may need new tables or deleting the data. A change to `sight.rs` does not, because snapshots are stored as bytes.
-2. Run `build-web.ps1 -Public` and commit the three files in `dist/public` to the branch `rust-page` of the fork. That branch holds nothing else.
+2. Run `build-web.ps1 -Public` and commit the four files in `dist/public` to the branch `rust-page` of the fork. That branch holds nothing else.
 3. Start the workflow "Web page" on the branch `multiplayer`. It publishes both pages together.
 
 ## Differences from the JavaScript version
@@ -87,7 +87,7 @@ Only do this while nobody plays. Clients with other rules than the server are re
 - The desktop program draws with DirectX 12 on Windows, because an older AMD Vulkan driver showed only a white window. `WGPU_BACKEND` chooses another one.
 - Fights are saved and sent as compact bytes instead of JSON and lists of columns.
 - Some tables have clearer names: `match` is `room`, and `sim_state` is `checkpoint`. A player's losses are part of the snapshot.
-- The game is several files instead of one HTML file, about 34 MB with Bevy and 2.8 MB without. It cannot be opened from disk without a web server.
+- The game is several files instead of one HTML file, about 36 MB with Bevy and 4.9 MB without, 1.9 MB of it sound. It cannot be opened from disk without a web server.
 - The rules cost less processor time. Drawing costs more with Bevy and less without it. See the next section.
 
 ## Time for each frame
