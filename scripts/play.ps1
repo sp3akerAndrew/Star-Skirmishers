@@ -2,6 +2,8 @@
 # whatever is missing, which takes about 20 minutes. Closing this window stops the servers that it started.
 # -Lan also lets phones and computers in the same private network play, see lan.mjs.
 # -Stall opens a page that gets you into an online fight and lets your connection stall on purpose, see stall.mjs.
+# Without this line PowerShell ignores a switch that the script does not have.
+[CmdletBinding()]
 param([switch]$NoBrowser, [switch]$Lan, [switch]$Stall)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
