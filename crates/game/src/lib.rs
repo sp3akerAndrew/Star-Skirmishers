@@ -17,5 +17,6 @@ mod net;
 mod online;
 pub mod platform;
 mod sound;
+mod stall;
 mod training;
 mod wreck;

@@ -4,6 +4,7 @@ pub use web::*;
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
 
@@ -44,6 +45,35 @@ mod web {
     /// A setting from the address of the page, such as `?server=...`.
     pub fn option(name: &str) -> Option<String> {
         web_sys::UrlSearchParams::new_with_str(&window().location().search().ok()?).ok()?.get(name)
+    }
+    /// Whether the computer has a network at all, as far as the browser knows.
+    pub fn online() -> bool {
+        window().navigator().on_line()
+    }
+    /// A small request over the network, and how it went.
+    pub struct Probe(Rc<Cell<Option<(bool, f64)>>>);
+    impl Probe {
+        /// Whether there was an answer, and when.
+        pub fn answer(&self) -> Option<(bool, f64)> {
+            self.0.get()
+        }
+    }
+    /// Asks an address for nothing but an answer, or the page's own web site if there is none. Any answer will do.
+    pub fn probe(address: Option<&str>) -> Probe {
+        let result = Rc::new(Cell::new(None));
+        let settings = web_sys::RequestInit::new();
+        settings.set_method("HEAD");
+        settings.set_mode(web_sys::RequestMode::NoCors);
+        settings.set_cache(web_sys::RequestCache::NoStore);
+        settings.set_credentials(web_sys::RequestCredentials::Omit);
+        // Without what follows the question mark, which can name a server.
+        let address = address.map_or_else(|| window().location().pathname().unwrap_or("/".into()), str::to_string);
+        let (answer, done) = (window().fetch_with_str_and_init(&address, &settings), result.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let ok = wasm_bindgen_futures::JsFuture::from(answer).await.is_ok();
+            done.set(Some((ok, now())));
+        });
+        Probe(result)
     }
     /// Shows or hides the buttons for touch screens, which are part of the page.
     pub fn show_touch(on: bool) {
@@ -173,6 +203,19 @@ mod desktop {
     }
     pub fn save_file(name: &str, text: &str) {
         let _ = std::fs::write(name, text);
+    }
+    pub fn online() -> bool {
+        true
+    }
+    /// Only the browser client looks for the cause of a stall.
+    pub struct Probe;
+    impl Probe {
+        pub fn answer(&self) -> Option<(bool, f64)> {
+            None
+        }
+    }
+    pub fn probe(_address: Option<&str>) -> Probe {
+        Probe
     }
     pub fn show_touch(_on: bool) {}
     /// The program draws its own text box.
