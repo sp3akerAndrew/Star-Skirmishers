@@ -16,6 +16,9 @@ mod module_bindings;
 mod net;
 mod online;
 pub mod platform;
+#[cfg(all(feature = "measure", not(target_arch = "wasm32")))]
+pub mod relay;
 mod sound;
+mod stall;
 mod training;
 mod wreck;

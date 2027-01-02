@@ -27,9 +27,14 @@ web-sys = { version = "0.3", features = [
     "Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "Storage", "Performance", "Location", "Navigator", "UrlSearchParams", "DomTokenList", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioParam", "AudioNode",
     "AudioDestinationNode", "AudioScheduledSourceNode", "OscillatorNode", "OscillatorType", "GainNode", "AudioBuffer",
     "AudioBufferSourceNode", "BiquadFilterNode", "BiquadFilterType", "DynamicsCompressorNode", "Response",
+    "RequestInit", "RequestMode", "RequestCache", "RequestCredentials",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 spacetimedb-sdk = "=2.19.0"
 # Hands the sounds to the speakers.
 cpal = "0.18.2"
+
+[[example]]
+name = "relay"
+required-features = ["measure"]

@@ -1,7 +1,11 @@
 # Starts everything that the game needs on this computer and opens it in the browser. The first time it also builds
 # whatever is missing, which takes about 20 minutes. Closing this window stops the servers that it started.
 # -Lan also lets phones and computers in the same private network play, see lan.mjs.
-param([switch]$NoBrowser, [switch]$Lan)
+# -Stall opens a page that gets you into an online fight and lets your connection stall on purpose, see stall.mjs.
+# -Updates sets how many times a second the server tells players about a fight, see publish.ps1. It is 120 at first.
+# Without this line PowerShell ignores a switch that the script does not have.
+[CmdletBinding()]
+param([switch]$NoBrowser, [switch]$Lan, [switch]$Stall, [ValidateRange(10, 120)][int]$Updates)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 
@@ -25,7 +29,8 @@ try {
         $started += Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'scripts/server.ps1' -NoNewWindow -PassThru @log
         Wait-Port 3100 'SpacetimeDB server'
     }
-    & ./scripts/publish.ps1
+    $choice = $Updates ? @{ Updates = $Updates } : @{}
+    & ./scripts/publish.ps1 @choice
     if ($LASTEXITCODE) { throw 'The server module could not be published.' }
     if (-not (Test-Port 3180)) {
         $started += Start-Process target/release/serve.exe -NoNewWindow -PassThru
@@ -39,7 +44,11 @@ try {
         $started += Start-Process node -ArgumentList 'scripts/lan.mjs', $address -NoNewWindow -PassThru
         Wait-Port 3181 'server for the network' $address
     }
-    if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3180/light.html' }
+    if ($Stall -and -not (Test-Port 3182)) {
+        $started += Start-Process node -ArgumentList 'scripts/stall.mjs' -NoNewWindow -PassThru
+        Wait-Port 3182 'server for stalls'
+    }
+    if (-not $NoBrowser) { Start-Process ($Stall ? 'http://127.0.0.1:3182/' : 'http://127.0.0.1:3180/light.html') }
     Write-Host "`nThe game is at http://127.0.0.1:3180/light.html. Open that address in two windows to play against yourself online."
     if ($started) { Read-Host 'Press Enter to stop the servers' | Out-Null }
 }

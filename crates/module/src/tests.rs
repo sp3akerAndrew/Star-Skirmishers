@@ -517,7 +517,7 @@ fn uses_keys_at_their_step_holds_late_ones_and_refuses_bad_ones() {
     refuses(s.send(ANN, step, &[]), "OUT OF RANGE");
     refuses(s.send(ANN, step, &[0; 61]), "OUT OF RANGE");
     refuses(s.send(ANN, step + 241, &[0]), "OUT OF RANGE");
-    refuses((0..300).try_for_each(|_| s.send(ANN, step + 5, &[0])), "TOO MANY KEYS");
+    refuses((0..500).try_for_each(|_| s.send(ANN, step + 5, &[0])), "TOO MANY KEYS");
     // Old keys are removed with each full save.
     s.steps(120);
     assert_eq!(s.0.db.pilot_input().count(), 0);
@@ -716,6 +716,65 @@ fn saves_the_fight_once_per_second_and_drops_the_keys_it_covers() {
         assert!(s.0.db.pilot_input().count() < 31);
     }
     assert_eq!(saves.into_iter().collect::<Vec<_>>(), [0, 120, 240, 360, 480]);
+}
+
+/// What the owner does with SQL.
+fn set_rate(s: &Server, updates: u32) {
+    s.system(|c| {
+        c.db.server_setting().id().delete(0);
+        c.db.server_setting().insert(ServerSetting { id: 0, updates });
+        Ok(())
+    })
+    .unwrap();
+}
+fn told_rate(s: &Server) -> u32 {
+    server_info(&s.0.anonymous_view_context())[0].updates
+}
+fn timer(s: &Server) -> ScheduleAt {
+    s.0.db.fight_timer().iter().next().expect("a timer").scheduled_at
+}
+
+#[test]
+fn updates_30_times_a_second_unless_the_owner_chose_another_rate() {
+    let every = |micros| ScheduleAt::Interval(TimeDuration::from_micros(micros));
+    for (chosen, told, micros) in [(None, 30, 33_333), (Some(60), 60, 16_666), (Some(120), 120, 8_333), (Some(0), 10, 100_000), (Some(9999), 120, 8_333)] {
+        let s = Server::new();
+        if let Some(updates) = chosen {
+            set_rate(&s, updates);
+        }
+        s.battle(&starter(), &starter());
+        assert_eq!((told_rate(&s), timer(&s)), (told, every(micros)), "{chosen:?}");
+    }
+}
+
+#[test]
+fn plays_on_as_soon_as_keys_arrive_only_at_a_higher_rate() {
+    for (updates, played) in [(30, 0), (120, 6)] {
+        let s = Server::new();
+        set_rate(&s, updates);
+        s.battle(&starter(), &starter());
+        // Six steps are due, but the timer has not come yet.
+        s.0.clock.set(s.fight().clock_at + TimeDuration::from_micros(50_001));
+        s.send(ANN, 2, &[TURNING; 20]).unwrap();
+        assert_eq!(s.fight().step, played, "{updates}");
+        s.send(BOB, 8, &[TURNING]).unwrap();
+        assert_eq!(s.fight().step, played, "nothing more is due");
+        s.tick();
+        assert_eq!((s.fight().step, s.fight().held[0].keys), (6, TURNING));
+    }
+}
+
+#[test]
+fn has_room_for_keys_sent_one_step_at_a_time() {
+    let s = Server::new();
+    set_rate(&s, 120);
+    s.battle(&starter(), &starter());
+    for step in 0..360 {
+        s.send(ANN, step + 170, &[TURNING]).unwrap();
+        s.send(BOB, step + 170, &[THRUSTING]).unwrap();
+        s.steps(1);
+    }
+    assert_eq!(s.fight().held, [Held { keys: TURNING, missed: 0 }, Held { keys: THRUSTING, missed: 0 }]);
 }
 
 #[test]

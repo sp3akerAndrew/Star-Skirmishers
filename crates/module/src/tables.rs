@@ -161,6 +161,15 @@ pub struct DebugSetting {
     pub level: u8,
 }
 
+/// One row at most, with id 0, which the owner writes with SQL. See rate.rs.
+#[table(accessor = server_setting)]
+pub struct ServerSetting {
+    #[primary_key]
+    pub id: u8,
+    /// How often a fight moves on and players hear about it, in times a second.
+    pub updates: u32,
+}
+
 /// What a player wrote to us.
 #[table(accessor = report)]
 pub struct Report {

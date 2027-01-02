@@ -1,6 +1,7 @@
 //! Live combat. The clock, the keys of both players, and what each of them gets to see.
 use crate::debug::{ensure, note, report, EVENTS, KEYS};
 use crate::flow::{abandon, finish_skirmish};
+use crate::rate;
 use crate::tables::*;
 use shared::combat::{Game, Keys, Options};
 use shared::sight::{seen_event, SeenEvent, Sight};
@@ -9,9 +10,8 @@ use spacetimedb::{reducer, ReducerContext, ScheduleAt, Table, TimeDuration, Time
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-const STEPS_PER_SECOND: i64 = 120;
+pub const STEPS_PER_SECOND: i64 = 120;
 const SECOND: i64 = 1_000_000;
-const TICK_MICROS: i64 = 33_333;
 /// The same pause as in the local game.
 const COUNTDOWN_MICROS: i64 = 2_500_000;
 const CHECKPOINT_STEPS: u32 = 120;
@@ -21,7 +21,9 @@ const MAX_STEPS_PER_TICK: u32 = 60;
 const HOLD_STEPS: u32 = 30;
 const MAX_BATCH: usize = 60;
 const MAX_LEAD: u32 = shared::MAX_LEAD + 60;
-const MAX_QUEUED: usize = 240;
+/// Messages with keys that wait for a full save of the fight, for each player. At most one for each step of a second, and
+/// for each step that keys may be ahead.
+const MAX_QUEUED: usize = CHECKPOINT_STEPS as usize + MAX_LEAD as usize + 60;
 
 type Position = (u32, Timestamp);
 
@@ -160,7 +162,7 @@ fn run(ctx: &ReducerContext, f: Fight, game: Game, write: Write) {
         pick0: None, pick1: None, ..f
     };
     let next = ctx.db.fight().room().update(next);
-    let every = ScheduleAt::Interval(TimeDuration::from_micros(TICK_MICROS));
+    let every = ScheduleAt::Interval(TimeDuration::from_micros(SECOND / i64::from(rate::updates(ctx))));
     ctx.db.fight_timer().insert(FightTimer { scheduled_id: 0, scheduled_at: every, room: next.room });
     save(ctx, &next, &game, write);
     show(ctx, &next, &game, Default::default(), write);
@@ -199,6 +201,16 @@ pub fn fight_tick(ctx: &ReducerContext, timer: FightTimer) -> Result<(), String>
     })
 }
 
+/// Steps that are due by the clock but not played yet.
+fn due(ctx: &ReducerContext, f: &Fight) -> i64 {
+    let elapsed = ctx.timestamp.to_micros_since_unix_epoch() - f.clock_at.to_micros_since_unix_epoch();
+    // The countdown still runs.
+    if elapsed < 0 {
+        return 0;
+    }
+    i64::from(f.clock_step) + elapsed * STEPS_PER_SECOND / SECOND - i64::from(f.step)
+}
+
 /// Runs the steps that are due.
 pub fn tick(ctx: &ReducerContext, room: u64) -> Result<(), String> {
     let Some(f) = ctx.db.fight().room().find(room) else {
@@ -206,11 +218,7 @@ pub fn tick(ctx: &ReducerContext, room: u64) -> Result<(), String> {
         return Ok(());
     };
     // SpacetimeDB skips missed ticks, so the clock decides how many steps to run.
-    let elapsed = ctx.timestamp.to_micros_since_unix_epoch() - f.clock_at.to_micros_since_unix_epoch();
-    if elapsed < 0 {
-        return Ok(());
-    }
-    let behind = i64::from(f.clock_step) + elapsed * STEPS_PER_SECOND / SECOND - i64::from(f.step);
+    let behind = due(ctx, &f);
     if behind <= 0 {
         return Ok(());
     }
@@ -324,6 +332,12 @@ pub fn queue_keys(ctx: &ReducerContext, mine: &Seat, first: u32, mut keys: Vec<u
     }
     keys.drain(..late.min(keys.len() - 1));
     ctx.db.pilot_input().insert(PilotInput { id: 0, room: mine.room, side: mine.side, first: first.max(f.step), keys });
+    // SpacetimeDB's timer cannot keep up with a high rate everywhere: on Windows it comes about 70 times a second at most.
+    // The keys of two players arrive more often than that, so they move the fight on as well.
+    let updates = rate::updates(ctx);
+    if updates > rate::USUAL && due(ctx, &f) >= STEPS_PER_SECOND / i64::from(updates) {
+        return tick(ctx, mine.room);
+    }
     Ok(())
 }
 

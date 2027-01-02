@@ -16,6 +16,7 @@ use crate::net::{Link, Mine, News, Request, Status};
 #[cfg(feature = "measure")]
 use crate::measure;
 use crate::platform;
+use crate::stall::{Beat, Stall};
 use serde_json::{json, Value};
 use shared::catalog::{spec, Item, Item::*};
 use shared::combat::{Body, Cue, Game, Igniter, Keys, Line, Loss, Mine as Mined, Options, Paint, Pilot, Shot, ShotKind, Wave};
@@ -41,6 +42,11 @@ const SERVER: &str = match option_env!("SS_SERVER") {
 const DATABASE: &str = "star-skirmishers-rust";
 /// How long an enemy shot may take to catch up with its true place, in seconds.
 const CATCH_UP: f64 = 0.25;
+/// How many steps before their time keys should reach the server, if it plays `every` steps at once: enough for keys that
+/// have to wait for the rest of their batch, and for a picture that comes a little late.
+fn spare(every: u32) -> f64 {
+    f64::from(every * 2)
+}
 /// Seconds that a player may be away before the match is lost.
 const PATIENCE: f64 = 30.0;
 
@@ -110,6 +116,8 @@ struct Fight {
     crack: f64,
     /// The keys have been the same since then.
     steady: (Keys, f64),
+    /// The next news comes after a stall.
+    skipped: bool,
 }
 
 pub struct Online {
@@ -125,10 +133,15 @@ pub struct Online {
     forfeit_at: Option<f64>,
     result: Option<(Option<u8>, Option<Ending>)>,
     fight: Option<Fight>,
+    /// While the server's news is missing or old.
+    stall: Option<Stall<News>>,
     /// The usual time from sending keys to the answer, in seconds. Zero is not known yet.
     delay: f64,
     measured: bool,
+    /// How many steps before their time keys should arrive now, which is more after some came too late.
     margin: f64,
+    /// How many steps the server plays at once. Keys are sent in batches of the same size.
+    every: u32,
     /// Text being typed.
     entry: String,
     pub debug: u8,
@@ -136,14 +149,19 @@ pub struct Online {
     noted: f64,
     failures: HashMap<&'static str, f64>,
     failed: Option<(f64, &'static str)>,
+    /// When news arrived, and whether the server had played the keys that were sent.
+    #[cfg(feature = "measure")]
+    pub measured_news: Vec<(f64, bool)>,
 }
 impl Online {
     pub fn new() -> Online {
         let debug = platform::load("ss11-debug").and_then(|t| t.parse().ok()).unwrap_or(0);
         Online {
             link: None, status: Status::Off, error: String::new(), busy: false, key: String::new(), seat: 0, names: Default::default(),
-            code: String::new(), forfeit_at: None, result: None, fight: None, delay: 0.0, measured: false, margin: 8.0, entry: String::new(),
+            code: String::new(), forfeit_at: None, result: None, fight: None, stall: None, delay: 0.0, measured: false, margin: spare(4), every: 4, entry: String::new(),
             debug: if debug > 0 { 1 } else { 0 }, noted: 0.0, failures: HashMap::new(), failed: None,
+            #[cfg(feature = "measure")]
+            measured_news: Vec::new(),
         }
     }
     pub fn seat(&self) -> u8 {
@@ -161,8 +179,42 @@ impl Online {
         });
         json!({
             "status": format!("{:?}", self.status), "code": self.code, "error": self.error, "key": self.key, "seat": self.seat, "names": self.names,
-            "delay": self.delay, "margin": self.margin, "failed": failed, "fight": fight,
+            "stall": self.stall.as_ref().map(|s| platform::now() - s.since), "delay": self.delay, "margin": self.margin, "failed": failed, "fight": fight,
         })
+    }
+    #[cfg(feature = "measure")]
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    #[cfg(feature = "measure")]
+    pub fn room_code(&self) -> String {
+        self.code.clone()
+    }
+    #[cfg(feature = "measure")]
+    pub fn margin(&self) -> f64 {
+        self.margin
+    }
+    #[cfg(feature = "measure")]
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+    #[cfg(feature = "measure")]
+    pub fn sees_foe(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| matches!(f.sight.sight.foe, Foe::Visible(_)))
+    }
+    /// Lets the keys keep pace with the server, which plays and tells this many times a second.
+    fn follow_rate(&mut self, updates: u32) {
+        let every = (120 / updates.max(1)).clamp(1, 12);
+        if every != self.every {
+            (self.every, self.margin) = (every, spare(every));
+        }
+    }
+    fn beat(&self, n: &News) -> Beat {
+        let need = &n.sight.need;
+        Beat {
+            sent: n.sent, heard: n.heard, before: n.before, starts: n.sent + n.countdown.max(0.0), waits_for_me: need.contains(&self.seat),
+            waits_for_foe: need.contains(&self.mirror(1)),
+        }
     }
     fn needs(&self, side: u8) -> bool {
         self.fight.as_ref().is_some_and(|f| f.sight.sight.need.contains(&self.mirror(side)))
@@ -293,10 +345,20 @@ impl Fight {
             sim, played: None, unseen: Vec::new(), lead: 0.0, zero: 0.0, step: None, now: sight.step, heard: sight.step, keys: BTreeMap::new(),
             mask: 0, foe_keys: 0, batch: Vec::new(), shown: [None; 2], slip: [Slip::default(); 2], paths: HashMap::new(), blown,
             hurt: None, block: 0.0, crack: 0.0,
-            steady: (0, 0.0), sight,
+            steady: (0, 0.0), skipped: false, sight,
         }
     }
 
+    /// Lets the next news stand for itself: no gliding, no keys to compare with, and no explosions from long ago.
+    fn skip(&mut self) {
+        self.keys.clear();
+        self.batch.clear();
+        self.unseen.clear();
+        self.shown = [None; 2];
+        // The prediction had run on into the silence. It starts again at the news.
+        (self.step, self.now, self.heard) = (None, 0, 0);
+        self.skipped = true;
+    }
     fn play_keys(&mut self, step: u32, journal: &mut Journal) {
         if self.keys.get(&step.wrapping_sub(1)).copied().unwrap_or(0) != self.mask {
             journal.note("step", json!([step, self.mask]));
@@ -414,6 +476,7 @@ impl Ui {
         o.busy = false;
         o.key.clear();
         o.fight = None;
+        o.stall = None;
         if let Some(link) = o.link.take() {
             link.close();
         }
@@ -451,8 +514,12 @@ impl Ui {
             }
             return;
         }
-        if mail.changed {
-            self.sync(mail.news);
+        let news = self.hold_back(if mail.changed { mail.news } else { Vec::new() });
+        if mail.changed || !news.is_empty() {
+            self.sync(news);
+        }
+        if self.online.fight.is_none() {
+            self.end_stall("fight over");
         }
         for answer in mail.answers {
             match (answer.about, answer.result) {
@@ -476,6 +543,64 @@ impl Ui {
             }
         }
     }
+    /// Notices when news is missing. From then on, old news is held back until the fight can go on with the latest one.
+    fn hold_back(&mut self, news: Vec<News>) -> Vec<News> {
+        let now = platform::now();
+        let Some(f) = &self.online.fight else { return news };
+        let (lead, mut latest) = (f.lead, self.online.beat(&f.sight));
+        let mut ready = Vec::new();
+        for n in news {
+            let beat = self.online.beat(&n);
+            // Nobody looks at the news while the window is hidden, and some of it is dropped then.
+            latest.heard = latest.heard.max(beat.before);
+            if self.online.stall.is_none() {
+                self.begin_stall(&latest, lead, n.heard);
+            }
+            latest = beat;
+            let Some(stall) = &mut self.online.stall else {
+                ready.push(n);
+                continue;
+            };
+            if let Some(n) = stall.hear(beat, lead, n) {
+                ready = vec![n];
+                self.jump_ahead();
+            }
+        }
+        if self.online.stall.is_none() {
+            self.begin_stall(&latest, lead, now);
+        }
+        let closed = self.online.status == Status::Lost;
+        let logging = self.feedback.journal.on;
+        if let Some(stall) = &mut self.online.stall {
+            if logging {
+                stall.investigate(now, closed, &server().0);
+            }
+            if let Some(n) = stall.look(lead, now) {
+                ready = vec![n];
+                self.jump_ahead();
+            }
+        }
+        ready
+    }
+    fn begin_stall(&mut self, latest: &Beat, lead: f64, now: f64) {
+        if let Some(since) = Stall::<News>::silence(latest, lead, now) {
+            let step = self.online.fight.as_ref().map_or(0, |f| f.sight.step);
+            self.log_stall(json!(["began", step]));
+            self.online.stall = Some(Stall::new(since, platform::now()));
+        }
+    }
+    pub fn end_stall(&mut self, ending: &str) {
+        if let Some(s) = self.online.stall.take() {
+            self.log_stall(s.summary(platform::now(), ending));
+        }
+    }
+    /// Forgets what happened before and during a stall, so that the picture goes straight to the news that follows.
+    fn jump_ahead(&mut self) {
+        self.end_stall("caught up");
+        if let Some(f) = &mut self.online.fight {
+            f.skip();
+        }
+    }
     fn measure(&mut self, took: f64) {
         self.log_round_trip(took);
         // Like the server's clock: a delay in passing says little about the usual one.
@@ -492,6 +617,9 @@ impl Ui {
     fn sync(&mut self, news: Vec<News>) {
         let Some(link) = &self.online.link else { return };
         let (room, seats, mine) = (link.room(), link.seats(), link.fleet());
+        if let Some(updates) = link.updates() {
+            self.online.follow_rate(updates);
+        }
         let me = seats.iter().find(|s| s.me);
         let (Some(room), Some(me)) = (room, me) else {
             // The server removed this player, most likely after 30 seconds without a connection.
@@ -658,9 +786,20 @@ impl Ui {
         fight.zero = f64::from(step) - (row.countdown.max(0.0) + row.sent) * 120.0;
         // If the server had to play a step without its keys, send them a little earlier from now on.
         let sent = step.checked_sub(1).and_then(|s| fight.keys.get(&s)).copied();
-        let good = sent.is_none_or(|k| k == me.keys);
-        let margin = self.online.margin;
-        self.online.margin = if good { (margin - 0.005).max(8.0) } else { (margin + 2.0).min(30.0) };
+        // While a ship is being chosen and until the countdown ends, the server forgets all keys it had been sent.
+        let rests = !sight.need.is_empty() || row.countdown > 0.0;
+        if rests {
+            fight.keys.range_mut(step.saturating_sub(1)..).for_each(|(_, keys)| *keys = 0);
+            // Keys that are held all along only count from then on.
+            fight.steady.1 = now + row.countdown.max(0.0);
+        }
+        let good = rests || sent.is_none_or(|k| k == me.keys);
+        #[cfg(feature = "measure")]
+        self.online.measured_news.push((row.heard, good));
+        let (margin, least) = (self.online.margin, spare(self.online.every));
+        // It sinks by one step in about seven seconds.
+        let sinks = f64::from(step.saturating_sub(fight.sight.step)) * 0.00125;
+        self.online.margin = if good { (margin - sinks).max(least) } else { (margin + 2.0).clamp(least, 30.0) };
         // Once keys have arrived they are played as sent. Late ones cost a few steps, so this points to the connection.
         self.ensure(good, "the server plays the keys that were sent", || format!("{step} {sent:?} {}", me.keys));
         let ahead = fight.step.map_or(0, |s| i64::from(s) - i64::from(step));
@@ -670,6 +809,9 @@ impl Ui {
             self.feedback.journal.note("news", json!([step, me.keys, sent, ahead, row.sent]));
         }
         fight.keys = fight.keys.split_off(&step.saturating_sub(1));
+        if std::mem::take(&mut fight.skipped) {
+            fight.blown.extend(sight.losses.iter().filter(|l| sight.time - l.at > 0.5).map(loss_key));
+        }
 
         // The picture: a whole game of its own, with the reserves and the enemy as far as they are known.
         let last = self.game.take().filter(|_| !fresh);
@@ -892,6 +1034,10 @@ impl Ui {
         }
     }
 
+    #[cfg(feature = "measure")]
+    pub fn relay_ask(&mut self, request: Request) {
+        self.ask(request, Ask::Nothing);
+    }
     /// Takes the test through a match against a player that is a script. Returns true after the first skirmish.
     #[cfg(feature = "measure")]
     pub fn bench_online(&mut self) -> bool {
@@ -963,22 +1109,21 @@ impl Ui {
                 f.batch.clear();
             }
             // Small differences are made up by running slightly faster or slower. The smallest are left alone, for a
-            // steady picture.
-            let off = aim - f64::from(step);
-            for _ in 0..self.steps(sec * (1.0 + if off.abs() < 4.0 { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) })) {
+            // steady picture. Where keys have little time to spare, a difference matters sooner.
+            let (off, small) = (aim - f64::from(step), f64::from(self.online.every).max(1.5));
+            for _ in 0..self.steps(sec * (1.0 + if off.abs() < small { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) })) {
                 f.mask = self.read_keys(0) & ((1 << ACTIONS) - 1);
                 self.pending.clear();
                 // The server has paused, or its news is held up. It would refuse keys from here on.
                 if step >= row.step + MAX_LEAD {
                     f.sim.lines.clear();
-                    self.log_event(&["held up", &step.to_string()]);
                     continue;
                 }
                 f.play_keys(step, &mut self.feedback.journal);
                 step += 1;
             }
             f.step = Some(step);
-            while f.batch.len() >= 4 {
+            while f.batch.len() >= self.online.every as usize {
                 let first = step - f.batch.len() as u32;
                 let keys = f.batch.drain(..f.batch.len().min(60)).collect();
                 if let Some(link) = &self.online.link {
@@ -1155,7 +1300,18 @@ impl Ui {
     pub fn online_banner(&mut self) {
         self.debug_view();
         let o = &self.online;
-        let text = if o.status == Status::Lost {
+        let lost = o.stall.as_ref().map(|s| format!("CONNECTION LOST FOR {:.0} S", (platform::now() - s.since).floor()));
+        let wait = if o.status == Status::Lost { "RECONNECTING..." } else { "WAITING FOR THE SERVER..." };
+        if let Some(lost) = lost.as_ref().filter(|_| self.screen == Screen::Fight) {
+            // Nobody looks at the edge of the screen in a fight.
+            self.panel(320.0, 150.0, 640.0, 84.0, RED, rgba(0x1c0b10f2));
+            self.label(lost, 640.0, 168.0, WHITE, 4.0);
+            self.label(&format!("THE FIGHT GOES ON. {wait}"), 640.0, 208.0, PAPER, 2.0);
+            return;
+        }
+        let text = if let Some(lost) = lost {
+            format!("{lost}. {wait}")
+        } else if o.status == Status::Lost {
             "CONNECTION LOST. RECONNECTING...".into()
         } else if let Some(end) = o.forfeit_at.filter(|_| !matches!(self.screen, Screen::Over | Screen::Home)) {
             format!("{} LOST CONNECTION. FORFEIT IN {:.0}", self.rival(), (end - self.clock).ceil().max(0.0))
@@ -1177,7 +1333,7 @@ impl Ui {
         let ahead = f.step.map_or(0, |s| i64::from(s) - i64::from(step));
         let lines = [
             format!("ROUND TRIP {:.0} MS   NEWS {:.0} MS OLD   AHEAD {ahead} STEPS", o.delay * 1000.0, (now - f.sight.heard) * 1000.0),
-            format!("STEP {step}   KEYS {}   SERVER {}   SPARE {:.0}", f.mask, f.sight.sight.me.keys, o.margin),
+            format!("STEP {step}   KEYS {}   SERVER {}   SPARE {:.0}   UPDATES {} A SECOND", f.mask, f.sight.sight.me.keys, o.margin, 120 / o.every),
             o.failed.map_or("NO FAILED CHECKS".into(), |(t, rule)| format!("LAST FAILED CHECK {:.0} S AGO: {}", now - t, rule.to_uppercase())),
         ];
         let failed = o.failed.is_some();
@@ -1244,6 +1400,21 @@ mod tests {
             all.push(diff(sim.ship(1).angle - truth[step as usize], TAU).to_degrees().abs());
         }
         all
+    }
+
+    #[test]
+    fn sends_keys_as_often_as_the_server_plays() {
+        let at = |updates| {
+            let mut o = Online::new();
+            o.follow_rate(updates);
+            (o.every, o.margin)
+        };
+        assert_eq!([at(30), at(60), at(120), at(10)], [(4, 8.0), (2, 4.0), (1, 2.0), (12, 24.0)]);
+        // A connection that needs more time keeps it while the rate stays the same.
+        let mut o = Online::new();
+        o.margin = 14.0;
+        o.follow_rate(30);
+        assert_eq!(o.margin, 14.0);
     }
 
     #[test]
