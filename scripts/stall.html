@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><link rel="icon" href="data:,"><title>Star Skirmishers: try a stall</title>
+<style>
+body{margin:0;height:100vh;display:grid;grid-template:auto 1fr/1fr 280px;background:#010208;color:#fff9dc;font:16px monospace}
+header{grid-column:1/3;padding:8px;display:flex;gap:8px;align-items:center}
+button{font:inherit;padding:6px 12px;background:#163047;color:#fff;border:1px solid #a7e4ff;cursor:pointer}
+iframe{width:100%;height:100%;border:0}
+aside{padding:0 8px}
+aside iframe{aspect-ratio:16/9;height:auto}
+</style>
+<header>Stop your connection for <button data-s="3">3 s</button><button data-s="10">10 s</button><button data-s="20">20 s</button><span id="note">Getting both players into a fight...</span></header>
+<iframe id="you" title="Your game"></iframe>
+<aside>The other player, who plays by itself:<iframe id="foe" title="The other player"></iframe><p>W, A, D fly. F fires.<p>After the first fight, your own menus are yours to click.</aside>
+<script type="module">
+// Gets both games into an online fight by pressing their buttons, and then only plays for the small one.
+const [you, foe, note] = ['you', 'foe', 'note'].map(id => document.getElementById(id))
+// Logs stay on this computer, because the server is the one from server.ps1.
+localStorage.setItem('rust-ss11-logging', 'on')
+you.src = `/light.html?server=${location.origin}`
+foe.src = '/light.html?server=http://127.0.0.1:3100'
+const wait = ms => new Promise(done => setTimeout(done, ms))
+const read = frame => { try { return JSON.parse(frame.contentWindow.gameState()) } catch { return null } }
+function click(frame, x, y) {
+  const canvas = frame.contentDocument.querySelector('#game'), k = canvas.clientWidth / 1280
+  const at = { clientX: canvas.getBoundingClientRect().left + x * k, clientY: canvas.getBoundingClientRect().top + y * k, bubbles: true, button: 0 }
+  for (const kind of ['pointermove', 'pointerdown']) canvas.dispatchEvent(new frame.contentWindow.PointerEvent(kind, at))
+}
+const key = (frame, code, down = true) => frame.contentWindow.dispatchEvent(new frame.contentWindow.KeyboardEvent(down ? 'keydown' : 'keyup', { code, bubbles: true }))
+async function step(frame, s) {
+  const mine = frame === you
+  switch (s.screen) {
+    case 'Home': return click(frame, 277, 345)
+    case 'Online':
+      if (s.online.status !== 'Ready') return
+      return mine ? click(frame, 640, 248) : read(you)?.online.code && click(frame, 640, 340)
+    case 'Code': {
+      for (const c of read(you).online.code) {
+        const code = /\d/.test(c) ? `Digit${c}` : `Key${c}`
+        key(frame, code); await wait(60); key(frame, code, false)
+      }
+      return click(frame, 640, 562)
+    }
+    case 'Choose': return click(frame, 1078, 633)
+    case 'Bay':
+      // Two ships with a gun each, and then only ready.
+      if (!s.record.length) for (const slot of [0, 1]) {
+        click(frame, 80 + 150 * slot, 660); await wait(150)
+        click(frame, 267, 481); await wait(150)
+        key(frame, 'Enter'); await wait(150)
+      }
+      click(frame, 1150, 657); await wait(150)
+      return click(frame, 831, 438)
+    case 'Deploy': {
+      // The first ship that still flies.
+      for (const slot of [1, 0]) { click(frame, 67 + 74 * slot, 582); await wait(100) }
+      return click(frame, 1094, 642)
+    }
+    case 'Results': return click(frame, 430, 592)
+  }
+}
+async function play(frame) {
+  let fought = false
+  for (;; await wait(400)) {
+    const s = read(frame)
+    if (!s) continue
+    if (s.screen === 'Fight') {
+      if (frame === you) {
+        if (!fought) note.textContent = 'You are flying. Click a time, then watch your game.'
+        fought = true
+      } else {
+        key(foe, 'KeyA'); key(foe, 'KeyF')
+        await wait(300)
+        key(foe, 'KeyA', false); key(foe, 'KeyF', false)
+      }
+    } else if (!fought || frame === foe) await step(frame, s)
+  }
+}
+window.automatic = { read, key, you, foe }
+const focus = () => { you.contentWindow.focus(); you.contentDocument.querySelector('#game')?.focus() }
+for (const b of document.querySelectorAll('button')) b.onclick = async () => { await fetch(`/stall?seconds=${b.dataset.s}`, { method: 'POST' }); focus() }
+play(you)
+play(foe)
+</script></html>
