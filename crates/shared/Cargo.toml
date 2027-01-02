@@ -1,0 +1,12 @@
+[package]
+name = "shared"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The rules of Star Skirmishers, the same code in the browser and in the server module"
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+# Every platform must get the same bits, so no platform math library is used.
+libm = "0.2"

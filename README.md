@@ -2,6 +2,8 @@
 
 A local space duel for one pilot against a CPU or two pilots sharing a keyboard. Build a fleet, choose the lead ship privately and fight up to five standard skirmishes. The first faction selection screen allows both sides to choose the same faction.
 
+There is also a version written in Rust, with the same rules and look. It is described in [RUST.md](RUST.md). The two do not depend on each other, but share the pictures in `art/`. Players of one cannot meet players of the other online. Sullivan's own file, which shows how the game should look and play, is in [prototype/](prototype/README.md).
+
 ## Play
 
 Open **Star_Skirmishers_1.13.html** in a modern desktop browser. The standalone file includes the game code, art and sounds. For a source checkout, run `npm ci` and `node build.mjs` from this directory first. Node 22 or newer is recommended. Local play needs no server or account.

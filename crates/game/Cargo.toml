@@ -1,0 +1,35 @@
+# The part of the game that both clients share: everything but the window and the graphics card.
+[package]
+name = "game"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Times each step of a frame while the computer plays, see measure.rs.
+measure = []
+
+[dependencies]
+shared.workspace = true
+serde.workspace = true
+serde_json = "1"
+log = "0.4"
+png = "0.18"
+bytemuck = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+spacetimedb-sdk = { version = "=2.19.0", features = ["browser"] }
+# The same version as the wasm-bindgen program in tools/bin.
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "Storage", "Performance", "Location", "Navigator", "UrlSearchParams", "DomTokenList", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioParam", "AudioNode",
+    "AudioDestinationNode", "AudioScheduledSourceNode", "OscillatorNode", "OscillatorType", "GainNode", "AudioBuffer",
+    "AudioBufferSourceNode", "BiquadFilterNode", "BiquadFilterType", "DynamicsCompressorNode", "Response",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+spacetimedb-sdk = "=2.19.0"
+# Hands the sounds to the speakers.
+cpal = "0.18.2"

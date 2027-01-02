@@ -1,0 +1,6 @@
+# A small web server for the files in dist/, for playing on this computer.
+[package]
+name = "serve"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

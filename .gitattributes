@@ -1,1 +1,4 @@
 net/bindings/** linguist-generated
+crates/game/sounds.bin binary
+# Kept byte for byte, as Sullivan made it.
+prototype/*.html -text
