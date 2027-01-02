@@ -11,7 +11,7 @@ use crate::platform::{self, random};
 use crate::sound::Sound;
 use crate::training::{Demo, Outcome, Training};
 use shared::catalog::{Item, INTERCEPTOR};
-use shared::combat::{Game, Keys, Options};
+use shared::combat::{Cue, Event, Game, Keys, Options};
 use shared::cpu::autopilot;
 use shared::fleet::{build_cpu, income, standing, Fleet, Seen, Standing, STYLES, TIE};
 use shared::math::DT;
@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    Home, Local, Skill, Modes, Config, Academy, Lesson, Settings, Guide, Controls, Choose, Bay, Deploy, Pass, Ready, ResumeReady, Launch,
+    Home, Local, Skill, Modes, Config, Academy, Brief, Lesson, Settings, Guide, Controls, Choose, Bay, Deploy, Pass, Ready, ResumeReady, Launch,
     Fight, Results, Pause, Quit, Online, Pilot, Code, Lobby, Waiting, Over, Report,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +226,7 @@ impl Ui {
     /// Opens another screen.
     pub fn go(&mut self, next: Screen) {
         self.end_log(next);
-        if matches!(next, Screen::Launch | Screen::Home) || next == Screen::Fight && self.screen != Screen::Pause {
+        if matches!(next, Screen::Launch | Screen::Home) || next == Screen::Fight && !matches!(self.screen, Screen::Pause | Screen::Lesson) {
             self.bursts.clear();
             self.rumble = 0.0;
         }
@@ -386,6 +386,9 @@ impl Ui {
             match self.screen {
                 Screen::Results => return self.next_outcome(),
                 Screen::ResumeReady => return self.resume_battle(),
+                Screen::Brief => return self.begin_lesson(),
+                Screen::Deploy if self.mode == Mode::Academy => return self.dispatch(),
+                Screen::Lesson if self.training.passed => return self.next_lesson(),
                 _ => {}
             }
         }
@@ -413,15 +416,19 @@ impl Ui {
             Screen::Bay if self.bay.modal.is_some() => self.bay.modal = None,
             Screen::Controls => self.go(self.last_screen),
             Screen::Config if self.return_range => self.cancel_config(),
-            Screen::Local | Screen::Guide | Screen::Settings | Screen::Academy | Screen::Online | Screen::Modes | Screen::Config
+            Screen::Guide => self.leave_guide(),
+            Screen::Local | Screen::Settings | Screen::Academy | Screen::Online | Screen::Modes | Screen::Config
             | Screen::Skill | Screen::Over => self.go(Screen::Home),
-            Screen::Lesson => self.go(Screen::Academy),
+            Screen::Lesson | Screen::Brief => self.go(Screen::Academy),
             Screen::Fight if self.mode == Mode::Sandbox => self.go(Screen::Bay),
             Screen::Fight if self.mode == Mode::Academy => self.go(Screen::Lesson),
             Screen::Quit => self.go(Screen::Pause),
             Screen::Home | Screen::Results | Screen::Lobby => {}
             _ => self.pause(),
         }
+    }
+    fn leave_guide(&mut self) {
+        self.go(if self.mode == Mode::Academy { Screen::Academy } else { Screen::Home });
     }
     fn choose_key(&mut self, code: &str) {
         match code {
@@ -579,8 +586,12 @@ impl Ui {
             return self.online_dispatch();
         }
         if self.mode == Mode::Academy && self.deploying {
-            if self.game.as_mut().is_some_and(|g| g.replace(0, slot)) {
-                self.pass_lesson();
+            if let Some(g) = self.game.as_mut().filter(|g| g.need.contains(&0)) {
+                if g.replace(0, slot) {
+                    g.shots.clear();
+                    self.training.stage = 1;
+                    self.go(Screen::Fight);
+                }
             }
             return;
         }
@@ -813,7 +824,9 @@ impl Ui {
                     measure::lap(measure::Step::Simulation);
                 }
             }
-            let news = g.events.iter().map(|e| Effect::of(e, &g)).collect();
+            // Only the pilot hears that a weapon is ready or a key does nothing. Two at one computer hear both.
+            let heard = |e: &&Event| !self.solo || e.team == 0 || !matches!(e.cue, Cue::Reload | Cue::Denied);
+            let news = g.events.iter().filter(heard).map(|e| Effect::of(e, &g)).collect();
             g.events.clear();
             self.effects(news);
             #[cfg(feature = "measure")]
@@ -857,6 +870,7 @@ impl Ui {
             Screen::Modes => self.modes_menu(),
             Screen::Config => self.config_view(),
             Screen::Academy => self.academy_menu(),
+            Screen::Brief => self.brief_view(),
             Screen::Lesson => self.lesson_view(),
             Screen::Settings => self.settings_view(),
             Screen::Guide => self.guide_view(),
@@ -1043,6 +1057,11 @@ impl Ui {
             let won = self.record.iter().filter(|w| **w != TIE).nth(k).map(|w| *w as usize);
             self.panel(x, 491.0, 54.0, 14.0, EDGE, won.map_or(DARK, |w| faction_ink(self.faction[w])));
             if let Some(w) = won.filter(|_| self.faction[0] == self.faction[1]) {
+                // The same color on both sides: a tab above for the first pilot and below for the second.
+                let ink = if w > 0 { GOLD } else { WHITE };
+                self.panel(x - 2.0, 488.0, 58.0, 20.0, ink, DARK);
+                self.rect(x + 1.0, 491.0, 52.0, 14.0, faction_ink(self.faction[w]));
+                self.rect(x + 17.0, if w > 0 { 506.0 } else { 485.0 }, 20.0, 5.0, ink);
                 self.label(self.pilot_name(w), x + 27.0, 494.0, DARK, 1.0);
             }
         }
@@ -1101,7 +1120,7 @@ impl Ui {
     fn guide_view(&mut self) {
         self.shade_title("FLIGHT GUIDE", "WIN THREE SKIRMISHES. DESTROY EVERY ENEMY SHIP TO WIN ONE.");
         let lines = [
-            ["01  BUILD", "HULL 250 CR / LEVELS 100, 200, 300, 400. ORTUS TURNS 5% SLOWER.", "BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP."],
+            ["01  BUILD", "HULL 250 CR / LEVELS 100, 200, 300, 400. FREE FACTION LEVELS COST NOTHING.", "BUY ANOTHER HULL IN A FREE SLOT OR PUT THE REST INTO YOUR FIRST SHIP."],
             ["02  REFIT", "SAVE UNSPENT CREDITS. UNDO DRAFT PURCHASES FOR FREE. BEGIN SKIRMISH LOCKS PURCHASES.", "REFITTING LATER RETURNS HALF. ALL SHIPS REPAIR BETWEEN SKIRMISHES."],
             ["03  FLY", "THRUST TO ACCELERATE. RELEASE TO COAST. FACE BACKWARD AND THRUST TO SLOW DOWN.", "EDGE ICONS WARN OF PLANET OR MOON. ORANGE FORECASTS IMPACT. RED MEANS 1 S."],
             ["04  FIGHT", "RED CELLS SHOW ENERGY. GREEN CELLS SHOW HULL STRENGTH.", "BOTH FLEETS WIPED OUT WITHIN 3 S = TIE. EACH SIDE GETS 1000 CR."],
@@ -1113,7 +1132,7 @@ impl Ui {
             self.txt(b, 147.0, 219.0 + y, WHITE, 2.0);
             self.txt(c, 147.0, 240.0 + y, DIM, 2.0);
         }
-        self.button("BACK", [313.0, 612.0, 288.0, 43.0], PAPER, 2.0, |ui| ui.go(Screen::Home));
+        self.button("BACK", [313.0, 612.0, 288.0, 43.0], PAPER, 2.0, Ui::leave_guide);
         self.button("CONTROLS", [674.0, 612.0, 288.0, 43.0], ICE, 2.0, Ui::controls);
     }
     fn pause_view(&mut self) {

@@ -8,7 +8,8 @@
 use crate::app::{character, Mode, Screen, Ui, ACTIONS};
 use crate::canvas::{rgb, rgba};
 use crate::draw::*;
-use crate::effects::{Effect, Wreck};
+use crate::effects::Effect;
+use crate::wreck::Wreck;
 use crate::feedback::Journal;
 use crate::module_bindings::{Ending, Phase};
 use crate::net::{Link, Mine, News, Request, Status};
@@ -198,7 +199,7 @@ fn loss_key(l: &Loss) -> (u8, u64) {
 /// What the player hears at once. The server's report of the same thing is skipped.
 fn instant(cue: Cue) -> bool {
     use Cue::*;
-    matches!(cue, Fire | Windup | Charged | Full | Release | Uncloak | Assist | Warp)
+    matches!(cue, Fire | Windup | Charged | Full | Release | Uncloak | Assist | Warp | Reload | Denied)
 }
 fn wide(all: [f32; 4]) -> [f64; 4] {
     all.map(f64::from)
@@ -223,6 +224,10 @@ fn fly_on(s: &mut Pilot, me: &OwnShip) {
     (s.last, s.ram_ready, s.igniter) = (old.keys, false, Some(Igniter { x: 0.0, y: 0.0, team: 1, slot: 0, power: 0.0 }));
     (s.hp, s.invincible, s.down) = (1e6, true, false);
     s.exited = old.exited || old.hp <= 0.0;
+    // The news holds rounded numbers, but a supercharge needs a battery that is really full.
+    if s.energy > s.cfg().bat - 1e-4 {
+        s.energy = s.cfg().bat;
+    }
 }
 
 /// The enemy ship as far as it is known.
@@ -833,7 +838,7 @@ impl Ui {
         *me = Pilot {
             trail_hp: hurt.from, trail_until: hurt.until, major_flash: lasting(hurt.major), block_flash: lasting(f.block), break_flash: lasting(f.crack),
             armor: wide(sight.me.armor), lit: wide(sight.me.lit), flash: sight.me.flash.into(), reveal: sight.me.reveal.into(), invincible: false,
-            exited: sight.me.exited, jump, hp, ..s
+            exited: sight.me.exited, down: hp <= 0.0, jump, hp, ..s
         };
         me.build.kills = sight.me.kills;
         let foe = g.ship_mut(1);
@@ -843,7 +848,7 @@ impl Ui {
                 let p = f.sim.ship(1);
                 (foe.x, foe.y, foe.vx, foe.vy, foe.angle) = (p.x, p.y, p.vx, p.vy, p.angle);
             }
-            Foe::Destroyed => foe.hp = 0.0,
+            Foe::Destroyed => (foe.hp, foe.down) = (0.0, true),
             Foe::Escaped => foe.exited = true,
             _ => {}
         }
@@ -868,6 +873,7 @@ impl Ui {
             }));
         }
         for l in fallen {
+            let time = g.time;
             let p = g.ship_mut(usize::from(l.team ^ seat));
             // A ship that was cloaked had no known position until now.
             if p.hidden() {
@@ -876,7 +882,7 @@ impl Ui {
                 }
                 p.cloak = 0.0;
             }
-            let blast = Effect { cue: Cue::Kill, x: p.x, y: p.y, jump: 0.0, item: None, charge: None, wreck: Some(Wreck::of(p)) };
+            let blast = Effect { cue: Cue::Kill, x: p.x, y: p.y, jump: 0.0, item: None, charge: None, wreck: Some(Wreck::of(p, time)) };
             effects.extend([Effect { cue: Cue::Aftermath, wreck: None, ..blast.clone() }, blast]);
         }
         self.online.fight = Some(f);

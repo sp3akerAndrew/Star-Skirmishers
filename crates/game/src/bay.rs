@@ -3,7 +3,7 @@ use crate::app::{character, Mode, Screen, Ui, ACTIONS};
 use crate::canvas::{rgb, rgba, Ink, MISSILE, WEAPONS};
 use crate::draw::*;
 use crate::platform;
-use crate::training::tactic;
+use crate::training::{design_goal, tactic};
 use serde::{Deserialize, Serialize};
 use shared::catalog::{hull, list, spec, Item, Item::*, Kind, Spec, ALL, FACTIONS, HULL_ORDER, MAX_LEVEL, TABS};
 use shared::combat::{ram_damage, Pilot};
@@ -203,6 +203,9 @@ fn properties(id: Item, st: &Stats, l: u8, reverse: &str) -> Vec<(&'static str, 
 fn use_properties(id: Item, st: &Stats, q: &Spec) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
     let damage = if id.is_weapon() { st.damage } else { 1.0 };
+    if id == A16 {
+        rows.push(("MAX TARGETS", q.n.to_string()));
+    }
     if q.d > 0.0 {
         let name = match id {
             A7 => "DAMAGE / WAVE",
@@ -230,7 +233,7 @@ fn use_properties(id: Item, st: &Stats, q: &Spec) -> Vec<(&'static str, String)>
         rows.push(("TRACKING", ["NONE", "NONE", "NONE", "LIGHT", "HIGH"][q.l.min(4) as usize].into()));
     } else if id == W4 {
         rows.push(("SHARDS X DMG", format!("{} X {}", q.n, number(7.0 * st.damage, 2))));
-    } else if q.n > 1 || id == A7 {
+    } else if q.n > 1 && id != A16 || id == A7 {
         let name = match id {
             A7 => "WAVES",
             W9 => "MINE CAP",
@@ -837,7 +840,10 @@ impl Ui {
             }
             match ui.bay_fleet().problem() {
                 Some(problem) => ui.say(&problem),
-                None if ui.mode == Mode::Academy => ui.pass_lesson(),
+                None if ui.mode == Mode::Academy => match design_goal(ui.bay_fleet().ship(slot)) {
+                    Some(goal) => ui.say(goal),
+                    None => ui.pass_lesson(),
+                },
                 None => ui.bay.modal = Some(Modal::Ready),
             }
         });
@@ -854,16 +860,19 @@ impl Ui {
             self.label(&format!("{} CREDIT LIMIT PER SHIP!", f.cap), 600.0, 692.0, GOLD, 3.0);
         } else {
             let text = if news { self.bay.notice.clone() } else { self.bay_hint(f, b, problem.as_deref()) };
-            self.txt(&text, 267.0, 695.0, if news || problem.is_some() { GOLD } else { DIM }, 2.0);
+            self.txt(&text, if mode == Mode::Academy { 170.0 } else { 267.0 }, 695.0, if news || problem.is_some() { GOLD } else { DIM }, 2.0);
         }
         if self.hot(954.0, 686.0, 122.0, 32.0, Ui::pause) {
             self.rect(954.0, 686.0, 122.0, 30.0, EDGE);
         }
         self.txt("ESC MENU", 963.0, 695.0, ICE, 2.0);
+        if mode == Mode::Academy && self.bay.modal.is_none() {
+            self.design_hints(b, self.bay.tab, self.bay.pick);
+        }
     }
     fn bay_hint(&self, f: &Fleet, b: Option<&Ship>, problem: Option<&str>) -> String {
         if self.mode == Mode::Academy {
-            return "BUY A HULL AND A WEAPON THEN PRESS CHECK".into();
+            return design_goal(b).unwrap_or("Ready. Press Check to submit your design.").into();
         }
         if let Some(k) = self.bay.swap {
             return format!("CLICK ANOTHER {} TO SWAP KEYS", if k.is_weapon() { "WEAPON" } else { "ABILITY" });
@@ -930,6 +939,9 @@ impl Ui {
                 ui.select_ship(slot);
                 ui.open_tab(0);
             });
+        }
+        if self.mode == Mode::Academy {
+            (0..3).map(f64::from).for_each(|i| self.glow_box(120.0 + i * 371.0, 456.0, 295.0, 50.0));
         }
         let hint = if poor {
             "NEED 250 CR. REMOVE EQUIPMENT OR UNDO.".into()
@@ -1049,7 +1061,7 @@ impl Ui {
 }
 
 /// Breaks a text into lines of at most `most` letters.
-fn wrap_words(text: &str, most: usize) -> Vec<String> {
+pub fn wrap_words(text: &str, most: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         match lines.last_mut() {

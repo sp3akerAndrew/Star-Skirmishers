@@ -379,6 +379,10 @@ impl Ui {
                 self.txt(&text, 35.0, 639.0 + k as f64 * 25.0, if k > 0 { ICE } else { WHITE }, size);
             }
             self.button("SELECT", [940.0, 611.0, 309.0, 62.0], ink, 3.0, Ui::dispatch);
+            if self.mode == Mode::Academy {
+                self.label("SELECT YOUR RELIEF SHIP TO RESUME FLIGHT", 640.0, 65.0, GOLD, 2.0);
+                self.glow_box(938.0, 609.0, 313.0, 66.0);
+            }
         }
     }
     /// A star for each kill, up to five.

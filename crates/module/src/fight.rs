@@ -239,7 +239,7 @@ pub fn tick(ctx: &ReducerContext, room: u64) -> Result<(), String> {
         // Judge what each player may see at the moment it happens, not at the end of the tick.
         for e in std::mem::take(&mut game.events) {
             for side in 0..2 {
-                events[side as usize].push(seen_event(&game, side, &e));
+                events[side as usize].extend(seen_event(&game, side, &e));
             }
         }
     }

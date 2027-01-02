@@ -341,7 +341,7 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
                 }
                 strafe
             }
-            A14 => !blind && s.lock_ticks == 0 && s.boost_ticks == 0 && s.energy < 20.0 && d > 790.0 && !danger,
+            A14 => !blind && s.lock_ticks == 0 && s.boost_ticks == 0 && s.energy >= s.cfg().bat - 1e-7 && d > 790.0 && !danger,
             A8 => !blind && t.immune == 0.0 && d < q.r && off < 0.16,
             A7 => !blind && d < q.r * 0.87 || inbound.len() >= 3 || hostile.iter().any(|p| p.is(A8) && near(p) < 220.0),
             _ => !blind && d < q.r + 15.0 && aligned,
@@ -362,7 +362,7 @@ fn decide(game: &Game, i: usize, skill: u8, delay: f64, mem: &mut Brain) -> Keys
                 mem.save_for_shell = true;
             }
         }
-        if matches!(q.id, W4 | A1) && down(s.last, q.key) {
+        if matches!(q.id, W4 | A1 | A16) && down(s.last, q.key) {
             fire = false;
         }
         if s.energy < 8.0 {

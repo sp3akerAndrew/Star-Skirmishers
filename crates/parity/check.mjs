@@ -1,4 +1,4 @@
-// Runs the JavaScript rules in src/ and the Rust rules side by side and compares every number after every step.
+// Runs the rules in Sullivan's prototype and the Rust rules side by side and compares every number after every step.
 // The two only differ in how they round sines and the like, so JavaScript borrows those functions from Rust here.
 //   cargo build -p parity --release --target wasm32-unknown-unknown
 //   node crates/parity/check.mjs
@@ -6,16 +6,16 @@ import {readFileSync} from 'node:fs'
 const file=new URL('../../target/wasm32-unknown-unknown/release/parity.wasm',import.meta.url)
 const {instance:{exports:rust}}=await WebAssembly.instantiate(readFileSync(file))
 Object.assign(Math,{sin:rust.sin,cos:rust.cos,atan2:rust.atan2,asin:rust.asin,hypot:(x,y)=>Math.sqrt(x*x+y*y)})
-const {fleet,buildCPU,purchase,changeLevel,commit}=await import('../../src/fleet.mjs')
-const {duel,forecast}=await import('../../src/combat.mjs')
-const {autopilot}=await import('../../src/cpu.mjs')
-const {lists}=await import('../../src/catalog.mjs')
+// The rules are the part of the page's script before its first line about the screen.
+const page=readFileSync(new URL('../../prototype/Star_Skirmishers.html',import.meta.url),'utf8')
+const rules=page.slice(page.indexOf('const db={}'),page.indexOf('const cv=document'))+';export {fleet,buildCPU,purchase,changeLevel,commit,duel,forecast,autopilot,lists}'
+const {fleet,buildCPU,purchase,changeLevel,commit,duel,forecast,autopilot,lists}=await import('data:text/javascript;base64,'+Buffer.from(rules).toString('base64'))
 
 const all=lists.flat(),bits=ids=>[...ids||[]].reduce((m,k)=>m+2**all.indexOf(k),0)
 const send=value=>{const b=new TextEncoder().encode(JSON.stringify(value));const at=rust.input(b.length);new Uint8Array(rust.memory.buffer,at,b.length).set(b)}
 const bytes=r=>rust.memory.buffer.slice(Number(r&0xffffffffn),Number(r&0xffffffffn)+Number(r>>32n))
 const mask=keys=>keys.reduce((m,on,k)=>on?m+2**k:m,0)
-const cues=['fire','windup','full','charged','release','disrupt','uncloak','scuttle','warp','assist','shield','barrier','crack','hit','shatter','spark','detonate','blast','kill','aftermath']
+const cues=['fire','windup','full','charged','release','disrupt','uncloak','scuttle','warp','assist','shield','barrier','crack','hit','shatter','spark','detonate','blast','kill','aftermath','reload','denied']
 const item=id=>id==='shard'?99:id?all.indexOf(id):-1
 
 let names
@@ -32,6 +32,7 @@ function state(g){
       reveal,shield,barrierOn,spin,silent,immune,burn,rockBump,bump,flash,hiss,shown:bits(s.shown),killSlot:s.killSlot??-1,down:s.down,exited:s.exited,kills:s.build.kills,last:mask(s.last),
       armed,scuttled,omni,strafe,drive,jetsOn,lockTicks,boostTicks,boost,blockFlash,breakFlash,majorFlash,trailHP,trailUntil})
     add('ship '+i+' loop ',['w3','w8','w13','a3'].map(k=>s.loops?.[k]))
+    const pull=s.hp>0&&s.vortex?.until>=g.time?s.vortex:{};add('ship '+i+' vortex ',{a:pull.a,d:pull.d})
     add('ship '+i+' armor ',[0,1,2,3].map(k=>s.armor[k]));add('ship '+i+' lit ',[0,1,2,3].map(k=>s.lit[k]))
     add('ship '+i+' cool ',s.gear.map(q=>s.cool[q.id]))
     const {load,v,a,r,m,hp:most,bat,regen,shield:sector,damage}=s.cfg
@@ -44,7 +45,7 @@ function state(g){
   list('shot',g.shots,p=>({id:item(p.id),l:p.l,owner:p.owner,slot:p.slot??-1,x:p.x,y:p.y,vx:p.vx,vy:p.vy,r:p.r,age:p.age,life:p.life,remaining:p.remaining,
     hp:p.hp,max:p.max,dmg:p.dmg,power:p.power,guide:p.guide,charge:p.chargeFraction??-1,contact:p.contact,faded:p.faded,split:p.split,parked:p.parked,chase:p.chase}))
   list('wave',g.waves,w=>({owner:w.owner,x:w.x,y:w.y,r:w.r,max:w.max,v:w.v,dmg:w.dmg,visual:w.visual,struck:w.struck?.size,id:item(w.id)}))
-  list('line',g.lines,l=>({owner:l.owner,x:l.x,y:l.y,a:l.a,d:l.d,left:l.left,width:l.width,spread:l.spread}))
+  list('line',g.lines,l=>({x:l.x,y:l.y,a:l.a,d:l.d,left:l.left,width:l.width,spread:l.spread}))
   list('event',g.events,e=>({kind:cues.indexOf(e.kind),x:e.x,y:e.y,t:e.t,ship:e.ship?e.ship.team:-1,id:item(e.item),charge:e.chargeFraction??-1}))
   return v
 }

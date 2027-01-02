@@ -1,10 +1,11 @@
 //! What a fight looks like, and the parts that all screens are made of.
 use crate::app::{Mode, Screen, Ui};
+use crate::training::pace;
 use crate::canvas::{rgb, rgba, Align, Ink, GRAY, LOGO, NAMES};
 use crate::platform::random;
 use crate::sound::Wave as Tone;
 use shared::catalog::{hull, Item, Item::*, FACTIONS, HULL_ORDER, INTERCEPTOR, STATION};
-use shared::combat::{forecast, Danger, Game, Paint, Pilot, ShotKind, MOON, PLANET};
+use shared::combat::{forecast, Danger, Game, Line, Paint, Pilot, ShotKind, MOON, PLANET};
 use shared::math::{clamp, diff, dist, frame, wrap, H, PI, TAU, W};
 use shared::sight::{damage_stage, flickers};
 use std::collections::HashMap;
@@ -250,6 +251,14 @@ impl Ui {
         let ((iw, ih), shape) = (self.c.size(picture), hull(id));
         self.c.sprite(if gray { GRAY + picture } else { picture }, x, y, w * iw / shape.w, h * ih / shape.h, turn);
     }
+    /// A quarter of an empty hull, around the center of the whole one.
+    pub fn hull_quarter(&mut self, f: u8, id: u8, [w, h]: [f64; 2], left: bool, top: bool) {
+        let picture = GRAY + 17 + 4 * HULL_ORDER.iter().position(|o| *o == id).unwrap_or(0) + f as usize % 4;
+        let ((iw, ih), shape) = (self.c.size(picture), hull(id));
+        let (w, h) = (w * iw / shape.w / 2.0, h * ih / shape.h / 2.0);
+        let part = [if left { 0.0 } else { iw / 2.0 }, if top { 0.0 } else { ih / 2.0 }, iw / 2.0, ih / 2.0];
+        self.c.picture(picture, Some(part), [if left { -w } else { 0.0 }, if top { -h } else { 0.0 }, w, h]);
+    }
     pub fn hull_art(&mut self, id: u8, f: u8, x: f64, y: f64, size: f64) {
         self.hull_picture(id, f, x, y, size, false);
     }
@@ -324,7 +333,7 @@ impl Ui {
         self.rect(0.0, 680.0, 1280.0, 40.0, rgb(0x030612));
         self.rect(30.0, 680.0, 1220.0, 2.0, PAPER);
         self.txt("2264", 39.0, 693.0, PAPER, 2.0);
-        self.txt_right("V 1.13 RUST", 1240.0, 693.0, PAPER, 2.0);
+        self.txt_right("V 1.131 RUST", 1240.0, 693.0, PAPER, 2.0);
         if self.hot(515.0, 683.0, 250.0, 37.0, Ui::mute) {
             self.rect(539.0, 689.0, 202.0, 24.0, EDGE);
         }
@@ -337,6 +346,11 @@ impl Ui {
     fn look_at(&mut self, g: &Game, seconds: f64) {
         let reset = std::mem::take(&mut self.camera.fresh);
         let cam = &mut self.camera;
+        if let Some((ahead, zoom)) = self.training.view().filter(|_| self.mode == Mode::Academy) {
+            let s = g.ship(0);
+            (cam.x, cam.y, cam.z) = (s.x + ahead, s.y, zoom);
+            return;
+        }
         if g.opts.practice {
             // The view itself never wraps around the map, because the stars behind it would jump.
             let s = g.ship(0);
@@ -347,7 +361,7 @@ impl Ui {
         }
         let ease = |rate: f64| 1.0 - (-seconds * rate).exp();
         let solo = self.solo;
-        let mut visible = g.ships().filter(|q| q.in_play() && (!q.hidden() || solo && q.team == 0));
+        let mut visible = g.ships().filter(|q| q.in_play() && (!q.hidden() || solo && q.team == 0) || q.down && g.after.is_some());
         let (first, second) = (visible.next(), visible.next());
         let obscured = second.is_none() && g.ships().all(Pilot::in_play);
         let cloaked = 0.3 * 3000.0 / W;
@@ -408,7 +422,7 @@ impl Ui {
     }
 
     fn pilot_art(&mut self, s: &Pilot, time: f64) {
-        if s.exited {
+        if s.exited || s.team > 0 && self.mode == Mode::Academy && self.training.alone() {
             return;
         }
         let at = self.moving(s.x, s.y);
@@ -454,7 +468,7 @@ impl Ui {
         if s.burn > 0.0 {
             self.star(x + 3.0, y, 4.0, RED);
         }
-        if s.dummy {
+        if s.dummy && self.mode != Mode::Academy {
             self.c.circle(x, y, 12.0, ORANGE);
             self.c.circle(x, y, 6.0, ICE);
             self.star(x, y, 3.0, RED);
@@ -544,7 +558,11 @@ impl Ui {
             self.c.disc(0.0, -h / 2.0, 2.0 + 6.0 * z * s.charge, core);
         }
         self.jet_art(s, fac, time);
-        self.ship_sprite(fac, s.hull(), [0.0, 0.0, w, h], 0.0, false);
+        let retired = s.team > 0 && self.mode == Mode::Academy && self.training.retired();
+        self.ship_sprite(fac, s.hull(), [0.0, 0.0, w, h], 0.0, retired);
+        if retired {
+            self.hazard_bands(s);
+        }
         if fac == 3 && s.hull() == STATION && z < 0.65 {
             let b = -crate::canvas::round(24.0 * z);
             self.rect(-1.0, b, 2.0, 2.0, rgb(0xfff4ff));
@@ -579,6 +597,35 @@ impl Ui {
                 self.rect(u, v, 2.0, 2.0, if i % 2 == 1 { GOLD } else { RED });
             }
         }
+    }
+
+    /// Soot, bare mounts and two yellow bands on an empty hull of the gunnery range.
+    fn hazard_bands(&mut self, s: &Pilot) {
+        let (half, tall) = ([10.0, 20.0, 24.0][usize::from(s.hull()).min(2)], s.cfg().h);
+        self.c.save();
+        self.c.scale(self.camera.z);
+        for j in 0..9 {
+            let k = f64::from(j);
+            let (u, v) = ((k * 1.8).sin() * half * 0.51, (k * 4.1).cos() * tall * 0.28);
+            self.rect(u, v, 4.0, 4.0, rgb(0x222a34));
+            self.rect(u, v, 2.0, 2.0, rgb(0x080e16));
+            if j % 3 == 0 {
+                self.rect(u, v + 3.0, 1.0, 1.0, ORANGE);
+            }
+        }
+        for sign in [-1.0, 1.0] {
+            self.c.save();
+            self.c.translate(0.0, sign * tall * 0.14);
+            self.c.rotate(sign * 0.19);
+            self.rect(-half, -2.0, 2.0 * half, 5.0, rgb(0x171414));
+            let mut j = -half;
+            while j < half - 2.0 {
+                (0..4).map(f64::from).for_each(|k| self.rect(j + 2.0 - k * 0.6, k - 2.0, 3.0, 1.0, GOLD));
+                j += 6.0;
+            }
+            self.c.restore();
+        }
+        self.c.restore();
     }
 
     /// The flames of the engines, and the small jets of the omni thrusters.
@@ -639,14 +686,17 @@ impl Ui {
         }
         self.sky_art(g);
         self.paint_world(g, false);
-        self.burst_art(sec);
+        if self.mode == Mode::Academy {
+            self.range_marks(g);
+        }
+        self.burst_art(sec, g.time);
         self.c.restore();
         self.cockpit(g);
         if g.time < 1.0 && g.after.is_none() && self.screen == Screen::Fight && self.mode != Mode::Academy {
             self.label("ENGAGE", 270.0, 14.0, WHITE, 2.0);
         }
         self.hazard_marks(g);
-        if g.after.is_some() {
+        if g.after.is_some() && self.mode != Mode::Academy {
             for (i, q) in g.losses.iter().filter(|o| g.time - o.at <= 3.01).enumerate() {
                 let team = q.team as usize;
                 let text = format!("{} {} {} LOST", self.pilot_name(team), self.team_name(team), hull(q.hull).name);
@@ -690,7 +740,10 @@ impl Ui {
             self.shot_art(g, p, z);
             self.c.restore();
         }
-        for l in &g.lines {
+        for l in g.lines.iter().filter(|l| l.paint == Paint::Violet) {
+            self.vortex(g, l);
+        }
+        for l in g.lines.iter().filter(|l| l.paint != Paint::Violet) {
             let (x, y) = self.moving(l.x, l.y);
             self.c.translate(x, y);
             self.c.rotate(l.a);
@@ -736,6 +789,37 @@ impl Ui {
         if !mini {
             self.particle_art();
         }
+    }
+
+    /// The pull of a tractor beam: six broken spirals whose bright ends travel toward the ship that pulls.
+    fn vortex(&mut self, g: &Game, l: &Line) {
+        let s = g.ship(usize::from(l.owner).min(1));
+        if s.hp <= 0.0 {
+            return;
+        }
+        let (z, reach) = (self.camera.z, l.d * self.camera.z);
+        let long = s.cfg().h * z;
+        let (end, phase) = ((long * 0.36).min(reach * 0.44), g.time / 0.6);
+        let (x, y) = if s.hidden() { self.moving(l.x, l.y) } else { self.moving(s.x, s.y) };
+        self.c.translate(x, y);
+        self.c.rotate(l.a);
+        let count = ((reach - end) / 2.0).round().max(4.0);
+        for j in (0..6).map(f64::from) {
+            for k in 0..=count as u32 {
+                let t = f64::from(k) / count;
+                let p = wrap(5.0 * t - phase + j * 0.21, 1.0);
+                if p > 0.4 {
+                    continue;
+                }
+                let a = t * 8.0 - PI * phase + j * PI / 3.0;
+                let h = long.min(reach * 0.5) * (0.39 - 0.32 * t);
+                let size = (z * if p < 0.09 { 3.7 } else { 2.55 }).round().max(1.0);
+                self.c.alpha((0.22 + 1.18 * t) * (1.0 - p * 1.48) * (0.8 + 0.2 * a.sin()));
+                let ink = rgb(if t > 0.87 { 0xe4d6ff } else if t > 0.64 { 0xbc9bff } else { 0x8f79ee });
+                self.rect(reach - (reach - end) * t - size / 2.0, h * a.cos() - size / 2.0, size + 1.0, size, ink);
+            }
+        }
+        self.c.restore();
     }
 
     /// The front of a self-destruct, with tongues of fire and sparks.
@@ -818,10 +902,10 @@ impl Ui {
             }
             ShotKind::Item(W10 | W4) => {
                 let shell = p.is(W4);
-                self.c.disc(0.0, 0.0, (p.r * z).max(3.0), if shell { ICE } else { charge_ink(p.charge.unwrap_or(0.0)) });
+                self.c.disc(0.0, 0.0, (p.r * z).max(if shell { 1.2 } else { 3.0 }), if shell { ICE } else { charge_ink(p.charge.unwrap_or(0.0)) });
                 self.c.disc(0.0, 0.0, (p.r * z * 0.55).max(1.0), if p.faded { rgb(0x9450bf) } else { WHITE });
                 if shell && g.ships().any(|s| s.team != p.owner && !s.hidden() && frame(s.at(), p.at()).d < 85.0) {
-                    self.c.circle(0.0, 0.0, 8.0, WHITE);
+                    self.c.circle(0.0, 0.0, (7.0 * z).max(2.0), WHITE);
                 }
             }
             ShotKind::Item(W1 | W12) => {
@@ -1088,11 +1172,26 @@ impl Ui {
                 ink = JADE;
                 format!("+{}% {}S", s.boost, seconds(s.boost_ticks))
             }
+            A14 if s.energy < s.cfg().bat - 1e-7 => "NEED FULL".into(),
             _ => cut(short_name(q.id), 10).into(),
         };
         self.txt_right(&name, 632.0, y, ink, 1.0);
     }
 
+    /// In place of an enemy, the lessons show what the range knows.
+    fn range_panel(&mut self, s: &Pilot, speed: f64, y: f64) {
+        let (alone, retired) = (self.training.alone(), self.training.retired());
+        self.rect(546.0, y + 1.0, 89.0, 143.0, DARK);
+        self.label(if retired { "RANGE TARGET" } else if alone { "FLIGHT DATA" } else { "RANGE CONTROL" }, 590.0, y + 12.0, GOLD, 1.0);
+        if alone {
+            self.label("SPEED", 590.0, y + 45.0, DIM, 1.0);
+            self.label(&speed.round().to_string(), 590.0, y + 65.0, ICE, 2.0);
+        } else {
+            self.hull_picture(s.hull(), self.faction[1], 590.0, y + 61.0, 53.0, retired);
+        }
+        let text = if alone { "UNITS / S" } else if !retired { "DRILL" } else if s.hp > 0.0 { "UNCREWED" } else { "DESTROYED" };
+        self.label(text, 590.0, y + 106.0, WHITE, 1.0);
+    }
     fn cockpit(&mut self, g: &Game) {
         self.rect(540.0, 0.0, 100.0, 360.0, rgb(0x070c16));
         self.rect(540.0, 0.0, 1.0, 360.0, EDGE);
@@ -1111,6 +1210,10 @@ impl Ui {
             self.txt(&format!("{} {}", self.pilot_name(i), self.team_name(i)), 549.0, y + 6.0, ink, 1.0);
             if !range {
                 self.txt_right(&score[i].to_string(), 632.0, y + 6.0, WHITE, 1.0);
+            }
+            if i > 0 && self.mode == Mode::Academy && s.dummy {
+                self.range_panel(s, pace(g.ship(0)), y);
+                continue;
             }
             if i > 0 && self.solo {
                 if s.hidden() {

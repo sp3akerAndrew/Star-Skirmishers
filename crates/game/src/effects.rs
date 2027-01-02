@@ -1,11 +1,12 @@
 //! Sounds, sparks and explosions.
 use crate::app::Ui;
-use crate::canvas::{rgb, Ink};
+use crate::canvas::Ink;
 use crate::draw::*;
 use crate::platform::random;
 use crate::sound::Wave;
+use crate::wreck::Wreck;
 use shared::catalog::Item::{self, *};
-use shared::combat::{Cue, Event, Game, Pilot, ShotKind};
+use shared::combat::{Cue, Event, Game, ShotKind};
 use shared::math::{PI, TAU};
 
 pub struct Particle {
@@ -28,38 +29,9 @@ enum Kind {
     Ring,
     /// How large the flash of a shot is.
     Impact(f64),
-    Wreck { mass: f64, barrier: bool },
+    Wreck(Box<Wreck>),
 }
 
-/// What is left of a destroyed ship.
-#[derive(Clone, Debug)]
-pub struct Wreck {
-    mass: f64,
-    vx: f64,
-    vy: f64,
-    inks: Vec<Ink>,
-    barrier: bool,
-}
-impl Wreck {
-    pub fn of(s: &Pilot) -> Wreck {
-        // The equipment colors the sparks.
-        let mut inks = vec![GOLD, RED, PAPER, rgb(0xaa7955)];
-        let power = (s.build.levels[S5] > 0).then_some(S5);
-        for item in s.build.w.iter().chain(&s.build.a).copied().chain(power) {
-            let ink = match item {
-                W1 | W12 => ORANGE,
-                W2 => GOLD,
-                W11 => rgb(0xc780ff),
-                W8 => rgb(0xff521b),
-                W9 => RED,
-                A11 | S5 => ICE,
-                _ => continue,
-            };
-            inks.extend([ink, ink]);
-        }
-        Wreck { mass: s.cfg().m, vx: s.vx, vy: s.vy, inks, barrier: s.build.a.contains(&A11) }
-    }
-}
 /// Something to see and hear.
 #[derive(Clone, Debug)]
 pub struct Effect {
@@ -76,7 +48,7 @@ pub struct Effect {
 impl Effect {
     pub fn of(e: &Event, g: &Game) -> Effect {
         let ship = e.ship.map(|i| &g.pilots[i]);
-        Effect { cue: e.cue, x: e.x, y: e.y, jump: ship.map_or(0.0, |s| s.jump), item: e.item, charge: e.charge, wreck: ship.filter(|_| e.cue == Cue::Kill).map(Wreck::of) }
+        Effect { cue: e.cue, x: e.x, y: e.y, jump: ship.map_or(0.0, |s| s.jump), item: e.item, charge: e.charge, wreck: ship.filter(|_| e.cue == Cue::Kill).map(|s| Wreck::of(s, g.time)) }
     }
 }
 
@@ -104,6 +76,11 @@ impl Ui {
     fn effect(&mut self, e: Effect) {
         match e.cue {
             Cue::Aftermath => {}
+            // The tractor beam sounds again and again while it pulls, and its end is silent.
+            Cue::Fire if e.item == Some(ShotKind::Item(A3)) => self.sound.sample("a3", 0.68, 1.0),
+            Cue::Release if e.item == Some(ShotKind::Item(A3)) => {}
+            Cue::Reload => self.sound.sample("reload", 1.0, 1.0),
+            Cue::Denied => self.sound.sample("denied", 1.0, 1.0),
             Cue::Fire | Cue::Windup | Cue::Full | Cue::Charged | Cue::Release | Cue::Disrupt | Cue::Uncloak => {
                 let name = match (e.cue, e.item) {
                     (Cue::Fire, Some(ShotKind::Item(item))) => item.id(),
@@ -130,7 +107,7 @@ impl Ui {
             }
             Cue::Assist => self.sound.noise(670.0, 0.58, 0.27, 0.0, 1670.0),
             Cue::Detonate | Cue::Blast => self.impact(&e),
-            Cue::Kill => self.explode(&e),
+            Cue::Kill => self.explode(e),
             Cue::Shield | Cue::Barrier | Cue::Crack | Cue::Shatter | Cue::Spark | Cue::Hit => {
                 match (e.cue, e.charge) {
                     (Cue::Shield, _) => self.sound.sample("sector", 0.68, 1.0),
@@ -165,18 +142,18 @@ impl Ui {
             self.particles.push(Particle { x: e.x, y: e.y, vx: v * a.cos(), vy: v * a.sin(), r, ink, left });
         }
     }
-    fn explode(&mut self, e: &Effect) {
-        let Some(w) = &e.wreck else { return };
+    fn explode(&mut self, e: Effect) {
+        let Some(w) = e.wreck else { return };
         self.sound.sample("wreck", 1.08, (1.19 - w.mass * 0.14).clamp(0.78, 1.1));
         self.rumble = if self.prefs.shake { 0.32 } else { 0.0 };
-        self.bursts.push(Burst { x: e.x, y: e.y, left: 1.4, kind: Kind::Wreck { mass: w.mass, barrier: w.barrier } });
-        for j in 0..(80.0 * w.mass).round() as usize {
+        for j in 0..(44.0 * w.mass).round() as usize {
             let (a, v) = (random() * TAU, random() * 160.0);
             self.particles.push(Particle {
-                x: e.x, y: e.y, vx: a.cos() * v + w.vx * 0.32, vy: a.sin() * v + w.vy * 0.32, r: 1.0 + random() * w.mass * 1.8,
+                x: e.x, y: e.y, vx: a.cos() * v + w.vx * 0.32, vy: a.sin() * v + w.vy * 0.32, r: 0.8 + random() * w.mass.min(2.6),
                 ink: w.inks[j % w.inks.len()], left: 0.16 + random() * 1.2,
             });
         }
+        self.bursts.push(Burst { x: e.x, y: e.y, left: 1.0, kind: Kind::Wreck(Box::new(w)) });
     }
 
     pub fn move_particles(&mut self, sec: f64) {
@@ -197,43 +174,32 @@ impl Ui {
         }
         self.c.alpha(1.0);
     }
-    pub fn burst_art(&mut self, sec: f64) {
+    pub fn burst_art(&mut self, sec: f64, time: f64) {
         self.rumble = (self.rumble - sec).max(0.0);
         let z = self.camera.z;
         let mut bursts = std::mem::take(&mut self.bursts);
         bursts.retain_mut(|b| {
+            if let Kind::Wreck(w) = &b.kind {
+                return !w.over(time);
+            }
             b.left -= sec;
             b.left > 0.0
         });
-        for b in &bursts {
+        for b in &mut bursts {
             let (x, y) = self.moving(b.x, b.y);
             self.c.alpha(b.left * 2.0);
-            match b.kind {
+            match &mut b.kind {
                 Kind::Impact(size) => {
-                    let (t, r) = (1.0 - b.left / FLASH, size * z.max(0.43));
+                    let (t, r) = (1.0 - b.left / FLASH, *size * z.max(0.43));
                     self.c.circle(x, y, r * (0.4 + t), if t < 0.55 { GOLD } else { ORANGE });
                     self.c.disc(x, y, r * 0.92 * (PI * t.sqrt()).sin().max(0.0), RED);
                     if t < 0.6 {
                         self.c.disc(x, y, r * (1.0 - t / 0.6), if t < 0.18 { WHITE } else { GOLD });
                     }
                 }
-                Kind::Wreck { mass: m, barrier } => {
-                    let (r, u) = ((25.0 + 10.0 * m) * z, 1.4 - b.left);
-                    for j in 0..7 {
-                        let j = f64::from(j);
-                        let k = u - 0.05 * j;
-                        if k <= 0.0 || k > 0.66 {
-                            continue;
-                        }
-                        let (px, py) = (x + r * (j * 4.0).sin() * j / 4.0, y + r * (j * 4.0).cos() * j / 4.0);
-                        let d = (0.04 + (k * 4.7).sin()) * r * if j > 0.0 { 0.6 } else { 1.0 };
-                        self.c.disc(px, py, d, RED);
-                        self.c.disc(px, py, d * 0.75, GOLD);
-                        self.c.disc(px, py, d * 0.45, WHITE);
-                    }
-                    if barrier {
-                        self.c.circle(x, y, r * b.left * 1.8, ICE);
-                    }
+                Kind::Wreck(w) => {
+                    self.c.translate(x, y);
+                    self.wreck_art(w, time);
                 }
                 Kind::Ring => {
                     self.c.circle(x, y, b.left * 45.0, ICE);
