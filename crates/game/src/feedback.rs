@@ -79,13 +79,18 @@ struct Pictures {
 struct Spread {
     counts: Vec<u32>,
     all: u32,
+    /// Those that were too long to count with the others, and the longest of them.
+    long: u32,
+    longest: f64,
 }
 impl Spread {
-    /// Longer times come from a hidden window or a sleeping computer.
+    /// Longer times come from a hidden window, a sleeping computer or a stalled network.
     const MOST: usize = 1000;
     fn add(&mut self, ms: f64) {
         let ms = ms.max(0.0).round() as usize;
         if ms > Self::MOST {
+            self.long += 1;
+            self.longest = self.longest.max(ms as f64);
             return;
         }
         self.counts.resize(Self::MOST + 1, 0);
@@ -101,10 +106,15 @@ impl Spread {
         self.counts.iter().skip(ms + 1).sum()
     }
     fn summary(&self) -> Value {
-        if self.all == 0 {
+        if self.all + self.long == 0 {
             return Value::Null;
         }
-        json!({ "count": self.all, "usual": self.at(0.5), "slow": self.at(0.95), "worst": self.at(1.0) })
+        let mut all = json!({ "count": self.all, "usual": self.at(0.5), "slow": self.at(0.95), "worst": self.at(1.0) });
+        // Apart from the rest, so that a hidden window does not spoil the other numbers.
+        if self.long > 0 {
+            (all["over 1000"], all["longest"]) = (json!(self.long), json!(self.longest));
+        }
+        all
     }
 }
 /// What helps to find out why a game felt slow.
@@ -198,6 +208,10 @@ impl Ui {
             self.feedback.journal.note("event", json!(event));
         }
     }
+    /// The start or the end of a stall, which matters on every screen of a fight.
+    pub fn log_stall(&mut self, details: Value) {
+        self.feedback.journal.note("stall", details);
+    }
     /// What the player's own ship does with the keys, and how evenly the pictures come. Called once for each picture.
     pub fn log_picture(&mut self, sec: f64) {
         if !self.logging() || self.screen != Screen::Fight {
@@ -257,6 +271,9 @@ impl Ui {
         use Screen::*;
         // These also open in the middle of a fight.
         let inside = matches!(next, Launch | Fight | Pause | Controls | Quit | Deploy | Pass | Ready | ResumeReady | Waiting);
+        if !inside {
+            self.end_stall("fight over");
+        }
         // A few rows come from a countdown that was left again.
         if inside || !self.feedback.journal.on || self.feedback.journal.rows.len() < 5 {
             return;
@@ -274,6 +291,7 @@ impl Ui {
             "turn": "the way the own ship turns from now on",
             "pictures": "pictures in the last 5 seconds, longest gap in milliseconds, gaps over 25",
             "step": "online: step, keys as bits. Only changes.",
+            "stall": "online: no news for a second. At the end, in milliseconds: silent until news came back, all until the fight was current, news skipped, pictures drawn meanwhile and the longest gap between them, whether the browser was offline or the connection closed, and requests to the page's web site and to the server: when, and how long until an answer (null if none came)",
             "news": "online: server step, keys the server used for the step before, keys sent for it (null if none), steps played ahead, server time in seconds",
         });
         let log = self.feedback.journal.take(&about);
@@ -472,13 +490,17 @@ mod tests {
         for i in 0..200 {
             lag.pictures.add(if i % 20 == 0 { 33.3 } else { 16.4 + f64::from(i % 3) * 0.3 });
         }
-        lag.pictures.add(5000.0);
         lag.connection.add(48.6);
         let all = lag.summary(true);
         assert_eq!(all["pictures"], json!({ "count": 200, "usual": 17, "slow": 17, "worst": 33, "over 25": 10 }));
         assert_eq!(all["connection"], json!({ "count": 1, "usual": 49, "slow": 49, "worst": 49, "lost": 0 }));
         assert!(all["keys"].is_null() && lag.summary(false)["connection"].is_null());
         assert_eq!(lag.screen_rate(), Some(60));
+        lag.pictures.add(5000.0);
+        lag.connection.add(16_400.0);
+        let all = lag.summary(true);
+        assert_eq!(all["pictures"], json!({ "count": 200, "usual": 17, "slow": 17, "worst": 33, "over 25": 10, "over 1000": 1, "longest": 5000.0 }));
+        assert_eq!(all["connection"], json!({ "count": 1, "usual": 49, "slow": 49, "worst": 49, "lost": 0, "over 1000": 1, "longest": 16400.0 }));
         let mut fast = Lag::default();
         (0..300).for_each(|i| fast.pictures.add(if i % 17 < 16 { 7.0 } else { 6.0 }));
         assert_eq!(fast.screen_rate(), Some(144));

@@ -46,6 +46,7 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 | --- | --- |
 | `play.ps1` | Everything below, as far as needed |
 | `play.ps1 -Lan` | The same, and lets phones in the same private network play the version without Bevy, at the address that it prints. `lan.mjs` passes on only the game's own connection. Needs Node, and Windows Firewall has to allow it |
+| `play.ps1 -Stall` | The same, and opens a page that gets you into an online fight against a simple opponent. Its buttons stop your connection for a while, to see what the game does then. `stall.mjs` is the server in between. Needs Node |
 | `build-web.ps1` | Builds the browser client into `dist/`. `-Bevy` also builds the Bevy client for the browser, to compare them. `-Public` builds the browser client for the web page into `dist/public` |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
@@ -61,6 +62,8 @@ With a graphics card, the canvas goes to the screen without waiting for the rest
 ## Reports and debug logs
 
 The main menu has "Bugs + suggestions" and the switch "Allow debug logging", which is off at first. While it is on, the client keeps a log of each fight, online or on this device, and sends it when the fight ends. The log holds the keys by what they do, turns, picture times and the steps of the server. To find lag, it also sums up the time between pictures, from a key press to its picture and of the round trips to the server, and names the browser with its main version, the system, the rate of the screen, and whether a graphics chip and the direct canvas are in use. It holds no pilot names, no room code and no typed text. The JavaScript version uses the same names. Practice and lessons are not logged.
+
+When the server's news stops for a second in an online fight, the game says so, and once the connection works again it skips the old news and goes on with the current one (`stall.rs`). The log gets one row when that starts and one when it ends: how long it took, how much was skipped, whether pictures kept coming, and whether the computer was offline. While it lasts, a client that keeps a log also asks the page's own web site and the game server for an answer, to tell a dead network from a server that cannot be reached.
 
 Both go to private tables, which only the owner of the database can read:
 

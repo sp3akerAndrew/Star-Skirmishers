@@ -38,15 +38,17 @@ pub struct News {
     /// The server's clock, in seconds, and this computer's when the news arrived.
     pub sent: f64,
     pub heard: f64,
+    /// When the news before this one arrived.
+    pub before: f64,
     /// Seconds until the fight starts.
     pub countdown: f64,
     pub sight: Sight,
 }
 impl News {
-    fn read(row: &Snapshot, heard: f64) -> Option<News> {
+    fn read(row: &Snapshot, heard: f64, before: f64) -> Option<News> {
         let seconds = |t: &Timestamp| t.to_micros_since_unix_epoch() as f64 / 1e6;
         let countdown = (row.starts_at.to_micros_since_unix_epoch() - row.at.to_micros_since_unix_epoch()) as f64 / 1e6;
-        Some(News { step: row.step, sent: seconds(&row.at), heard, countdown, sight: shared::decode(&row.sight)? })
+        Some(News { step: row.step, sent: seconds(&row.at), heard, before, countdown, sight: shared::decode(&row.sight)? })
     }
 }
 /// This player's fleet: at the start of the design phase, as designed, and the ship to start with.
@@ -65,7 +67,9 @@ pub struct Answer<T> {
 struct Inbox<T> {
     status: Status,
     changed: bool,
-    snapshots: Vec<(Snapshot, f64)>,
+    /// With the times when they and the ones before them arrived.
+    snapshots: Vec<(Snapshot, f64, f64)>,
+    last: f64,
     answers: Vec<Answer<T>>,
     token: Option<String>,
     /// The player has moved on, so nothing here matters anymore.
@@ -101,7 +105,7 @@ fn watch<R, T: Table<Row = R>, I: Send + 'static>(table: &T, inbox: &Shared<I>) 
 
 impl<T: Send + 'static> Link<T> {
     pub fn connect(uri: &str, database: &str, token: Option<String>) -> Link<T> {
-        let inbox = Inbox { status: Status::Connecting, changed: false, snapshots: Vec::new(), answers: Vec::new(), token: None, closed: false };
+        let inbox = Inbox { status: Status::Connecting, changed: false, snapshots: Vec::new(), last: 0.0, answers: Vec::new(), token: None, closed: false };
         let link = Link { inbox: Arc::new(Mutex::new(inbox)), conn: Arc::new(Mutex::new(None)) };
         let (first, again, lost, failed) = (link.inbox.clone(), link.inbox.clone(), link.inbox.clone(), link.inbox.clone());
         let status = |next: bool| if next { Status::Lost } else { Status::Failed };
@@ -144,7 +148,7 @@ impl<T: Send + 'static> Link<T> {
         Mail {
             status: inbox.status,
             changed: ready && std::mem::take(&mut inbox.changed),
-            news: rows.iter().filter_map(|(row, heard)| News::read(row, *heard)).collect(),
+            news: rows.iter().filter_map(|(row, heard, before)| News::read(row, *heard, *before)).collect(),
             answers: std::mem::take(&mut inbox.answers),
             token: inbox.token.take(),
         }
@@ -164,7 +168,8 @@ impl<T: Send + 'static> Link<T> {
     }
     /// The latest snapshot, for a player who returns to a fight.
     pub fn latest(&self) -> Option<News> {
-        News::read(&self.with(|c| c.db.my_snapshot().iter().next())??, platform::now())
+        let now = platform::now();
+        News::read(&self.with(|c| c.db.my_snapshot().iter().next())??, now, now)
     }
 
     pub fn send(&self, request: Request, about: T) {
@@ -218,7 +223,9 @@ fn subscribe<T: Send + 'static>(conn: DbConnection, inbox: &Shared<T>, place: &P
         if inbox.snapshots.len() >= 60 {
             inbox.snapshots.remove(0);
         }
-        inbox.snapshots.push((row.clone(), platform::now()));
+        let now = platform::now();
+        let before = std::mem::replace(&mut inbox.last, now);
+        inbox.snapshots.push((row.clone(), now, before));
         inbox.changed = true;
     });
     let (ready, failed) = (inbox.clone(), inbox.clone());
