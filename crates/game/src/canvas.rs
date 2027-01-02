@@ -508,6 +508,25 @@ impl Canvas {
             self.rings(x, y, &[(0.0, 1.0), ((r - soft).max(0.01), 1.0), (r + soft, 0.0)], ink);
         }
     }
+    /// A circle of short dashes.
+    pub fn dashes(&mut self, x: f64, y: f64, r: f64, width: f64, ink: Ink) {
+        let n = round(std::f64::consts::TAU * r / 9.0).max(4.0);
+        self.save();
+        self.translate(x, y);
+        for _ in 0..n as u32 {
+            self.rotate(std::f64::consts::TAU / n);
+            self.fine(r - width / 2.0, -2.5, width, 5.0, ink);
+        }
+        self.restore();
+    }
+    /// A straight line, one unit wide.
+    pub fn line(&mut self, (x, y): (f64, f64), (to_x, to_y): (f64, f64), ink: Ink) {
+        self.save();
+        self.translate(x, y);
+        self.rotate((to_y - y).atan2(to_x - x));
+        self.fine(0.0, -0.5, (to_x - x).hypot(to_y - y), 1.0, ink);
+        self.restore();
+    }
     pub fn circle(&mut self, x: f64, y: f64, r: f64, ink: Ink) {
         self.ring(x, y, r, 1.0, ink);
     }

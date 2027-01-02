@@ -38,11 +38,11 @@ const fn info(id: &'static str, name: &'static str, desc: &'static str, levels: 
     Info { id, name, desc, levels }
 }
 static INFO: [Info; ITEMS] = [
-    info("w14", "TWIN GUNS", "Twin streams of rapid fire.", ["Two rounds / 2.75 each", "Speed rises to 700", "5 energy per pair", "0.078 s between pairs"]),
+    info("w14", "TWIN GUNS", "Twin streams of rapid fire.", ["Two rounds / 2.75 each", "Speed rises to 700", "600 range / 5 energy per pair", "0.078 s between pairs"]),
     info("w6", "ROTATING AUTOCANNON", "Hold to track and fire live rounds.", ["Tracking / 330 range", "Turn speed 3.7 rad/s", "465 range", "0.19 s between shots"]),
     info("w3", "TARGETING LASER", "Tracks beyond range. Uses energy.", ["Automatic lock", "210 range", "252 range", "33 damage per second"]),
     info("w13", "BEAM LASER", "Hold a narrow beam on target.", ["Forward beam", "378 range", "54 damage per second", "Up to +60% on sustained contact"]),
-    info("w2", "FUSION BLASTER", "Pierces light fire. Lead the target.", ["33 damage / 660 range", "Range rises to 820", "Velocity rises to 800", "42 damage / 20% wider"]),
+    info("w2", "FUSION BLASTER", "Pierces light fire. Lead the target.", ["33 damage / 620 range", "Range rises to 760", "Velocity rises to 800", "42 damage / 20% wider"]),
     info("w10", "CHARGE CANNON", "Hold to charge. Release to fire.", ["7 s / 60 full / size 24", "6 s / 650 range / 495 speed / size 30", "5 s / 95 full damage", "115 full / tougher / size 36"]),
     info("w17", "HEAVY HOWITZER", "Long-range shell. Kicks you back.", ["32 damage / 5 second reload", "1150 range", "42 damage / 1150 speed / 44 energy", "52 damage / 1400 range / 1350 speed"]),
     info("w1", "MISSILE LAUNCHER", "Launch a forward missile.", ["Direct fire", "600 range", "Light guidance / 800 range", "Fast seeker / 1040 range"]),
@@ -53,7 +53,7 @@ static INFO: [Info; ITEMS] = [
     info("w7", "SCATTER BATTERY", "Fires a cone of heavy pellets.", ["Six pellets", "420 range", "Nine pellets", "Twelve pellets / faster reload"]),
     info("w8", "FLAMETHROWER", "Hold to burn a short arc ahead.", ["Continuous flame", "154 range", "Wider cone / 73 damage per sec", "Burn for two extra seconds"]),
     info("w15", "BATTERING RAM", "Drive into the target for damage.", ["2 damage at rest / recoil", "108 reach", "3 at rest / 75% guard for 0.5 s", "Pierce sectors / harder impacts"]),
-    info("a16", "POINT DEFENSE", "Zap shells, rocks and ships.", ["Manual pulse", "162 radius", "12 energy", "Double zap vs heavy shots"]),
+    info("a16", "POINT DEFENSE", "Tap once per defensive pulse.", ["4 targets per pulse", "6 targets / 162 radius", "8 targets / 12 energy", "10 targets / double vs heavy shots"]),
     info("a11", "ENERGY SHIELD", "Hold to block. Half planet damage.", ["Block weapons while powered", "Cheaper start and lower drain", "Reduced sustained drain", "Reflect light rounds"]),
     info("a7", "REPULSOR DISCHARGE", "Breaks rocks and fading plasma.", ["8 damage / stops Disruptor", "255 radius", "12 damage per wave", "Second wave after 0.32 s"]),
     info("a3", "TRACTOR BEAM", "Hold to pull. Mass resists you.", ["1500 reach", "315 pull", "1750 reach", "410 pull / reduced drain"]),
@@ -61,7 +61,7 @@ static INFO: [Info; ITEMS] = [
     info("a1", "CLOAKING", "Toggle. Needs power. Firing reveals.", ["Faint flicker / 5 s limit", "Faint flicker / 9 s limit", "No time limit / still flickers", "No flicker / no time limit"]),
     info("a12", "SELF-DESTRUCT", "Three taps sacrifice this ship.", ["75 damage / 175 radius", "200 radius", "225 radius", "255 radius"]),
     info("a13", "OMNI THRUSTERS", "Hold to strafe. Drift is preserved.", ["Move in four directions / 5 per s", "Drain falls to 3 per second", "35% more thrust", "Twice the original thrust"]),
-    info("a14", "BATTERY SUPERCHARGE", "Drain to zero for faster recharge.", ["7 s lock / +25% regen for 60 s", "6 s lock / +25% regen for 60 s", "6 s lock / +35% regen for 75 s", "5 s lock / +40% regen for 90 s"]),
+    info("a14", "BATTERY SUPERCHARGE", "Full battery required. Drains all.", ["7 s lock / +25% regen for 60 s", "6 s lock / +25% regen for 60 s", "6 s lock / +35% regen for 75 s", "5 s lock / +40% regen for 90 s"]),
     info("s1", "MAXIMUM SPEED", "Raise your powered speed limit.", ["Speed +10%", "Speed +20%", "Speed +30%", "Speed +40%"]),
     info("s2", "ACCELERATION", "Reach cruising speed sooner.", ["Acceleration +15%", "Acceleration +30%", "Acceleration +45%", "Acceleration +60%"]),
     info("s3", "TURNING", "Raise your sustained turn rate.", ["Turning +10%", "Turning +20%", "Turning +30%", "Turning +40%"]),
@@ -165,7 +165,7 @@ pub fn spec(id: Item, l: u8, base: f64) -> Spec {
     macro_rules! set { ($($k:ident = $v:expr),*) => {{ $(q.$k = $v;)* }} }
     match id {
         W1 => set!(e = 25.0, d = 18.0, r = at([400.0, 600.0, 800.0, 1040.0]), v = if l == 4 { 430.0 } else { 335.0 }, c = 0.45, h = 2.0, g = at([0.0, 0.0, 0.85, 2.6]), z = 5.0),
-        W2 => set!(e = 32.0, d = if l == 4 { 42.0 } else { 33.0 }, r = if l >= 2 { 820.0 } else { 660.0 }, v = if l >= 3 { 800.0 } else { 615.0 }, c = 0.53, h = 3.0, z = if l == 4 { 7.2 } else { 6.0 }),
+        W2 => set!(e = 32.0, d = if l == 4 { 42.0 } else { 33.0 }, r = if l >= 2 { 760.0 } else { 620.0 }, v = if l >= 3 { 800.0 } else { 615.0 }, c = 0.53, h = 3.0, z = if l == 4 { 7.2 } else { 6.0 }),
         W3 => set!(drain = 30.0, d = if l == 4 { 33.0 } else { 22.0 }, r = at([180.0, 210.0, 252.0, 252.0])),
         W4 => set!(e = 20.0, d = 12.0, r = 555.0, v = 340.0, c = 0.52, h = 2.0, z = 5.0, n = if l >= 3 { 12 } else { 8 }),
         W6 => set!(e = 8.0, d = 7.0, r = if l >= 3 { 465.0 } else { 330.0 }, v = 500.0, c = if l == 4 { 0.19 } else { 0.26 }, force = if l >= 2 { 3.7 } else { 2.35 }),
@@ -180,9 +180,9 @@ pub fn spec(id: Item, l: u8, base: f64) -> Spec {
         }
         W12 => set!(e = 12.0, d = if l == 4 { 14.0 } else { 9.0 }, r = at([350.0, 430.0, 510.0, 510.0]), v = 370.0, c = if l == 4 { 0.32 } else { 0.42 }, h = 2.0, g = if l >= 3 { 1.95 } else { 1.0 }, z = 4.0),
         W13 => set!(drain = 40.0, d = if l >= 3 { 54.0 } else { 38.0 }, r = if l >= 2 { 378.0 } else { 280.0 }),
-        W14 => set!(e = if l >= 3 { 5.0 } else { 6.0 }, d = 2.75, v = if l >= 2 { 700.0 } else { 570.0 }, r = 540.0, c = if l == 4 { 0.078 } else { 0.108 }, z = 2.0, n = 2),
+        W14 => set!(e = if l >= 3 { 5.0 } else { 6.0 }, d = 2.75, v = if l >= 2 { 700.0 } else { 570.0 }, r = if l >= 3 { 600.0 } else { 540.0 }, c = if l == 4 { 0.078 } else { 0.108 }, z = 2.0, n = 2),
         W15 => set!(e = 20.0, d = if l >= 3 { 34.0 } else { 24.0 }, r = if l >= 2 { 108.0 } else { 72.0 }, c = 1.32),
-        A16 => set!(e = if l >= 3 { 12.0 } else { 14.0 }, d = 4.0, r = if l >= 2 { 162.0 } else { 120.0 }, c = 0.17),
+        A16 => set!(n = 2 + usize::from(l) * 2, e = if l >= 3 { 12.0 } else { 14.0 }, d = 4.0, r = if l >= 2 { 162.0 } else { 120.0 }, c = 0.17),
         A1 => set!(e = 12.0, drain = 6.0, c = 0.45, duration = at([5.0, 9.0, f64::INFINITY, f64::INFINITY])),
         A3 => set!(r = if l >= 3 { 1750.0 } else { 1500.0 }, force = at([210.0, 315.0, 315.0, 410.0]), drain = if l == 4 { 16.0 } else { 20.0 }),
         A7 => set!(e = 33.0, d = if l >= 3 { 12.0 } else { 8.0 }, v = 200.0, c = 1.8, r = if l >= 2 { 255.0 } else { 175.0 }, n = if l == 4 { 2 } else { 1 }),
@@ -228,7 +228,7 @@ pub fn hull(id: u8) -> &'static Hull {
     &HULLS.get_or_init(|| {
         [
             Hull {
-                name: "INTERCEPTOR", v: 90.0, a: 100.0, r: 40.0, m: 1.0, w: 22.0, h: 58.0, sectors: 2, hp: 80.0, battery: 80.0, weapons: 2, abilities: 2,
+                name: "INTERCEPTOR", v: 90.0, a: 100.0, r: 34.0, m: 1.0, w: 22.0, h: 58.0, sectors: 2, hp: 80.0, battery: 80.0, weapons: 2, abilities: 2,
                 poly: vec![(0., -29.), (9., -10.), (9., 15.), (11., 25.), (5., 29.), (-5., 29.), (-11., 25.), (-9., 15.), (-9., -10.)],
             },
             Hull {

@@ -7,6 +7,7 @@ The file is stored exactly as Sullivan made it. Do not edit, format or build it.
 | Version | Added | Notes |
 | --- | --- | --- |
 | 1.13 | 2026-12-30 | Calls itself "V 1.121 PLAYTEST" on screen |
+| 1.131 | 2027-01-01 | Flight Academy overhaul, equipment-specific explosions, tractor vortex, combat balance and controls |
 
 ## For Sullivan
 

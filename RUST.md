@@ -1,4 +1,4 @@
-# Star Skirmishers 1.13 in Rust
+# Star Skirmishers 1.131 in Rust
 
 The whole game rewritten in Rust: two clients, one with [Bevy](https://bevy.org/) and one without, the server as a SpacetimeDB module, and one crate of rules that all use. The client without Bevy is the one for browsers, and the Bevy one is a desktop program. The JavaScript version is in the main folder of this repository, described in [README.md](README.md), and Sullivan's prototype, which shows how the game should look and play, is in [`prototype/`](prototype/README.md).
 
@@ -37,7 +37,7 @@ Select Local Play, choose an opponent and pick factions. Choose a hull and insta
 | `crates/game` | Everything that both clients share: screens, drawing into a list of triangles, keys, sound and the connection |
 | `crates/client` | Shows the game with Bevy 0.20, in the browser (WebAssembly and WebGL 2) and as a desktop program |
 | `crates/light` | Shows the game without Bevy, in the browser only: the page, the input and WebGL 2 through `web-sys` |
-| `crates/parity` | Lets the JavaScript rules check the Rust ones, step by step |
+| `crates/parity` | Lets the rules in Sullivan's prototype check the Rust ones, step by step |
 | `crates/serve` | A tiny web server for `dist/`, open to this computer only |
 
 In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures and text into one list of triangles for each frame. `draw.rs`, `effects.rs`, `bay.rs`, `modes.rs`, `training.rs` and `online.rs` draw with it like the original modules drew on their canvas. `net.rs` holds the connection. In `crates/client`, `show.rs` makes a Bevy mesh from the triangles. In `crates/light`, `gpu.rs` hands them to WebGL as they are, in one call.
@@ -48,6 +48,7 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 | `play.ps1 -Lan` | The same, and lets phones in the same private network play the version without Bevy, at the address that it prints. `lan.mjs` passes on only the game's own connection. Needs Node, and Windows Firewall has to allow it |
 | `build-web.ps1` | Builds the browser client into `dist/`. `-Bevy` also builds the Bevy client for the browser, to compare them. `-Public` builds the browser client for the web page into `dist/public` |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
+| `pack-sounds.mjs` | Takes the recorded sounds out of Sullivan's prototype and puts them into `crates/game/sounds.bin`. Run it when a new version arrives |
 | `publish.ps1` | Builds the module and publishes it to that server, always by its address |
 
 The desktop program is `cargo run -p client --profile web -j 4`. It makes its own sounds with the formulas that browsers use, in `mixer.rs`. `--server=` and `--db=` choose another server, like `?server=` and `?db=` in the browser.
@@ -127,4 +128,4 @@ cargo build -p parity --release --target wasm32-unknown-unknown
 node crates/parity/check.mjs
 ```
 
-The last command plays the same fights with the rules in `src/` and with the Rust rules and compares every ship, shot and rock after each step. The first three commands need nothing but Rust.
+The last command plays the same fights with the rules in Sullivan's file, `prototype/Star_Skirmishers.html`, and with the Rust rules and compares every ship, shot and rock after each step. The first three commands need nothing but Rust.

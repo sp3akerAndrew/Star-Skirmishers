@@ -174,6 +174,7 @@ pub extern "C" fn game_state() -> u64 {
                 f64::from(s.boost_ticks), s.boost, s.block_flash, s.break_flash, s.major_flash, s.trail_hp, s.trail_until,
             ]);
             v.extend(s.loops);
+            v.extend(g.lines.iter().find(|l| l.paint == Paint::Violet && l.owner == s.team && s.hp > 0.0).map_or([0.0, 0.0], |l| [l.a, l.d]));
             v.extend(s.armor);
             v.extend(s.lit);
             v.extend(s.gear().iter().map(|q| s.cool[q.id as usize]));
@@ -197,9 +198,11 @@ pub extern "C" fn game_state() -> u64 {
         for w in &g.waves {
             v.extend([f64::from(w.owner), w.x, w.y, w.r, w.max, w.v, w.dmg, b(w.visual), w.struck.len() as f64, item(w.item.map(ShotKind::Item))]);
         }
-        v.push(g.lines.len() as f64);
-        for l in &g.lines {
-            v.extend([f64::from(l.owner), l.x, l.y, l.a, l.d, l.left, l.width, l.spread.unwrap_or(0.0)]);
+        // The tractor vortex belongs to its ship above.
+        let lines: Vec<_> = g.lines.iter().filter(|l| l.paint != Paint::Violet).collect();
+        v.push(lines.len() as f64);
+        for l in lines {
+            v.extend([l.x, l.y, l.a, l.d, l.left, l.width, l.spread.unwrap_or(0.0)]);
         }
         v.push(g.events.len() as f64);
         for e in &g.events {

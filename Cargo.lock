@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "bevy",
  "bevy_utils",
@@ -3444,7 +3444,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "bytemuck",
  "cpal 0.18.2",
@@ -4710,7 +4710,7 @@ dependencies = [
 
 [[package]]
 name = "light"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "bytemuck",
  "game",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "module"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "icu_calendar",
  "log",
@@ -5581,7 +5581,7 @@ dependencies = [
 
 [[package]]
 name = "parity"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "serde_json",
  "shared",
@@ -6691,7 +6691,7 @@ dependencies = [
 
 [[package]]
 name = "serve"
-version = "1.13.0"
+version = "1.131.0"
 
 [[package]]
 name = "sha1"
@@ -6736,7 +6736,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "1.13.0"
+version = "1.131.0"
 dependencies = [
  "libm",
  "postcard",

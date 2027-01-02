@@ -18,3 +18,4 @@ mod online;
 pub mod platform;
 mod sound;
 mod training;
+mod wreck;

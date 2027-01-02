@@ -256,17 +256,21 @@ fn foe_ship(s: &Pilot, time: f64) -> Foe {
     }))
 }
 
-/// An event as one side may see it. Judge this when it happens, not later.
-pub fn seen_event(game: &Game, side: u8, e: &Event) -> SeenEvent {
+/// An event as one side may see it, if it may. Judge this when it happens, not later.
+pub fn seen_event(game: &Game, side: u8, e: &Event) -> Option<SeenEvent> {
+    // These would tell what the enemy carries and how full its battery is.
+    if matches!(e.cue, Cue::Reload | Cue::Denied) && e.team != side {
+        return None;
+    }
     let foe = game.ship(1 - side as usize);
     let ship = e.ship.map(|s| &game.pilots[s]);
     let foes = ship.is_some_and(|s| s.team == foe.team && s.slot == foe.slot);
     // The sound still plays, but a cloaked ship's own effects must not give its position away.
     let secret = foe.hidden() && (foes || matches!(e.cue, Cue::Shield | Cue::Barrier) && e.team == foe.team);
-    SeenEvent {
+    Some(SeenEvent {
         cue: e.cue, item: e.item, charge: e.charge.map(|v| v as f32), side: ship.map_or(e.team, |s| s.team), own: ship.is_some(), jumping: ship.is_some_and(|s| s.jump > 1.0),
         place: (!secret).then_some((e.x as f32, e.y as f32)),
-    }
+    })
 }
 
 impl Sight {

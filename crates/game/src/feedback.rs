@@ -18,7 +18,7 @@ const FIELD: [f64; 4] = [190.0, 268.0, 900.0, 236.0];
 const CLIENT: &str = if cfg!(target_arch = "wasm32") { "rust browser" } else { "rust desktop" };
 
 fn version() -> String {
-    format!("1.13 {:08x}", shared::VERSION)
+    format!("1.131 {:08x}", shared::VERSION)
 }
 
 /// What happened in the last fight, oldest first. The oldest rows make way when it gets too long.
