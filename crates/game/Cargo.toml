@@ -34,3 +34,7 @@ web-sys = { version = "0.3", features = [
 spacetimedb-sdk = "=2.19.0"
 # Hands the sounds to the speakers.
 cpal = "0.18.2"
+
+[[example]]
+name = "relay"
+required-features = ["measure"]

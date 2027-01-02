@@ -2,6 +2,7 @@
 mod debug;
 mod fight;
 mod flow;
+mod rate;
 mod reports;
 mod tables;
 #[cfg(test)]
@@ -149,11 +150,13 @@ pub fn away_too_long(ctx: &ReducerContext, timer: AwayTimer) -> Result<(), Strin
 #[derive(SpacetimeType)]
 pub struct RulesInfo {
     pub version: u32,
+    /// How many times a second news of a fight comes. Clients send their keys as often.
+    pub updates: u32,
 }
-/// Tells which rules run here.
+/// Tells which rules run here, and how fast.
 #[view(accessor = server_info, public)]
-fn server_info(_ctx: &AnonymousViewContext) -> Vec<RulesInfo> {
-    vec![RulesInfo { version: shared::VERSION }]
+fn server_info(ctx: &AnonymousViewContext) -> Vec<RulesInfo> {
+    vec![RulesInfo { version: shared::VERSION, updates: rate::updates_shown(ctx) }]
 }
 
 fn my_seat(ctx: &ViewContext) -> Option<Seat> {

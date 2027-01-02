@@ -4,7 +4,7 @@
 use crate::platform::{self, Probe};
 use serde_json::{json, Value};
 
-/// Seconds without news before the player is told. In a fight, news comes 30 times a second.
+/// Seconds without news before the player is told. In a fight, news comes at least 10 times a second, and usually 30 times.
 pub const NOTICE: f64 = 1.0;
 /// News this many seconds older than usual is current again.
 const CURRENT: f64 = 0.3;

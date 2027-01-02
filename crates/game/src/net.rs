@@ -166,6 +166,10 @@ impl<T: Send + 'static> Link<T> {
         let row = self.with(|c| c.db.my_fleet().iter().next())??;
         Some(Mine { base: shared::decode(&row.base)?, draft: shared::decode(&row.draft)?, lead: row.lead })
     }
+    /// How many times a second the server sends news of a fight.
+    pub fn updates(&self) -> Option<u32> {
+        Some(self.with(|c| c.db.server_info().iter().next())??.updates)
+    }
     /// The latest snapshot, for a player who returns to a fight.
     pub fn latest(&self) -> Option<News> {
         let now = platform::now();
@@ -220,7 +224,7 @@ fn subscribe<T: Send + 'static>(conn: DbConnection, inbox: &Shared<T>, place: &P
     conn.db.my_snapshot().on_insert(move |_, row| {
         let mut inbox = open(&arrived);
         // Nobody looks while the window is hidden.
-        if inbox.snapshots.len() >= 60 {
+        if inbox.snapshots.len() >= 240 {
             inbox.snapshots.remove(0);
         }
         let now = platform::now();
@@ -240,6 +244,7 @@ fn subscribe<T: Send + 'static>(conn: DbConnection, inbox: &Shared<T>, place: &P
         .add_query(|q| q.from.my_seats().build())
         .add_query(|q| q.from.my_fleet().build())
         .add_query(|q| q.from.my_snapshot().build())
+        .add_query(|q| q.from.server_info().build())
         .subscribe();
     if open(inbox).closed {
         let _ = conn.disconnect();

@@ -47,6 +47,7 @@ In `crates/game`, `canvas.rs` is a small painter that turns rectangles, pictures
 | `play.ps1` | Everything below, as far as needed |
 | `play.ps1 -Lan` | The same, and lets phones in the same private network play the version without Bevy, at the address that it prints. `lan.mjs` passes on only the game's own connection. Needs Node, and Windows Firewall has to allow it |
 | `play.ps1 -Stall` | The same, and opens a page that gets you into an online fight against a simple opponent. Its buttons stop your connection for a while, to see what the game does then. `stall.mjs` is the server in between. Needs Node |
+| `play.ps1 -Updates 60` | The same, with another number of updates a second, see [below](#updates-a-second). `publish.ps1` has the same switch |
 | `build-web.ps1` | Builds the browser client into `dist/`. `-Bevy` also builds the Bevy client for the browser, to compare them. `-Public` builds the browser client for the web page into `dist/public` |
 | `server.ps1` | Runs SpacetimeDB on port 3100 with its data in `data/` |
 | `pack-sounds.mjs` | Takes the recorded sounds out of Sullivan's prototype and puts them into `crates/game/sounds.bin`. Run it when a new version arrives |
@@ -59,6 +60,32 @@ The desktop program is `cargo run -p client --profile web -j 4`. It makes its ow
 Add `?speed` to the address of the browser client. A box then shows the graphics card, the time between two pictures and the time from a key press to its picture. If the card is called SwiftShader or Microsoft Basic Render Driver, the browser has no graphics card to use. The client then draws with the processor instead of WebGL, at 1280x720 (`paint.rs`).
 
 With a graphics card, the canvas goes to the screen without waiting for the rest of the page (`desynchronized` in `gpu.rs`). Measured on the real screen of a laptop with a Ryzen 5 3500U in Chrome, from sending the key to the turned ship: about 16 ms, instead of 77 ms without it. Without a graphics card it is about 50 ms in both versions. The box cannot see this difference, because the browser reports the time of the page and not of the canvas. Such a canvas would also show half drawn pictures, so each picture is made out of sight first.
+
+## Updates a second
+
+The server plays a fight on and tells both players about it 30 times a second. The owner of a server can choose another number, from 10 to 120. More would change nothing, because the rules have 120 steps a second. `play.ps1` and `publish.ps1` give a new server of your own 120. The Maincloud server keeps the usual 30 as long as nobody writes to its table `server_setting`, because it is paid for by use.
+
+```powershell
+spacetime sql star-skirmishers-rust --server http://127.0.0.1:3100 "INSERT INTO server_setting (id, updates) VALUES (0, 120)"
+spacetime sql star-skirmishers-rust --server http://127.0.0.1:3100 "UPDATE server_setting SET updates = 60 WHERE id = 0"
+```
+
+A new number counts from the next fight or replacement ship on. The number is a goal and not an exact limit. Clients read it from `server_info` and follow it: at 120 they send the keys of each step at once instead of four steps together, and let them arrive 2 steps before their time instead of 8. Without that, a faster server alone gains almost nothing. Above 30, arriving keys also move the fight on, because SpacetimeDB's timer comes only about 70 times a second on Windows (`queue_keys` in `fight.rs`).
+
+Measured on a Ryzen 5 3500U, with the server and the players on the same computer and 60 pictures a second. The first four lines are the average time from a turn key to the other player's picture. In the browser it counts once the turn is 2 degrees wide:
+
+| Updates a second | 30 | 60 | 120 |
+| --- | --- | --- | --- |
+| Same computer | 130 ms | 74 ms | 56 ms |
+| Same computer, two browser rust clients in Chrome | 143 ms | 89 ms | 70 ms |
+| Slow home network, 20 ms there and back | 160 ms | 101 ms | 89 ms |
+| Internet, 60 ms there and back | 182 ms | 137 ms | 117 ms |
+| Server, one match, share of one processor core | 14 % | 17 % | 28 % |
+| Server, eight matches | 68 % | 117 % | 134 % |
+| Sent to each player | 17 KB/s | 34 KB/s | 61 KB/s |
+| Written to the server's disk for each match | 90 KB/s | 180 KB/s | 300 KB/s |
+
+No keys came too late in any of these. To measure again: `cargo run -p game --release --features measure --example relay -- --server=http://127.0.0.1:3100 --matches=8`, see `relay.rs`. The networks were simulated.
 
 ## Reports and debug logs
 
@@ -81,6 +108,7 @@ Only do this while nobody plays. Clients with other rules than the server are re
 
 1. Build the module like `publish.ps1` does, and publish it with `--server maincloud` and the login of the owner. A change to what a table holds may need new tables or deleting the data. A change to `sight.rs` does not, because snapshots are stored as bytes.
 2. Run `build-web.ps1 -Public` and commit the four files in `dist/public` to the branch `rust-page` of the fork. That branch holds nothing else.
+   A page that asks for something the server does not have yet, such as `updates` in `server_info`, cannot connect. So the server always comes first.
 3. Start the workflow "Web page" on the branch `multiplayer`. It publishes both pages together.
 
 ## Differences from the JavaScript version

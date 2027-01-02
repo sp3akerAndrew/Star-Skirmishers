@@ -42,6 +42,11 @@ const SERVER: &str = match option_env!("SS_SERVER") {
 const DATABASE: &str = "star-skirmishers-rust";
 /// How long an enemy shot may take to catch up with its true place, in seconds.
 const CATCH_UP: f64 = 0.25;
+/// How many steps before their time keys should reach the server, if it plays `every` steps at once: enough for keys that
+/// have to wait for the rest of their batch, and for a picture that comes a little late.
+fn spare(every: u32) -> f64 {
+    f64::from(every * 2)
+}
 /// Seconds that a player may be away before the match is lost.
 const PATIENCE: f64 = 30.0;
 
@@ -133,7 +138,10 @@ pub struct Online {
     /// The usual time from sending keys to the answer, in seconds. Zero is not known yet.
     delay: f64,
     measured: bool,
+    /// How many steps before their time keys should arrive now, which is more after some came too late.
     margin: f64,
+    /// How many steps the server plays at once. Keys are sent in batches of the same size.
+    every: u32,
     /// Text being typed.
     entry: String,
     pub debug: u8,
@@ -141,14 +149,19 @@ pub struct Online {
     noted: f64,
     failures: HashMap<&'static str, f64>,
     failed: Option<(f64, &'static str)>,
+    /// When news arrived, and whether the server had played the keys that were sent.
+    #[cfg(feature = "measure")]
+    pub measured_news: Vec<(f64, bool)>,
 }
 impl Online {
     pub fn new() -> Online {
         let debug = platform::load("ss11-debug").and_then(|t| t.parse().ok()).unwrap_or(0);
         Online {
             link: None, status: Status::Off, error: String::new(), busy: false, key: String::new(), seat: 0, names: Default::default(),
-            code: String::new(), forfeit_at: None, result: None, fight: None, stall: None, delay: 0.0, measured: false, margin: 8.0, entry: String::new(),
+            code: String::new(), forfeit_at: None, result: None, fight: None, stall: None, delay: 0.0, measured: false, margin: spare(4), every: 4, entry: String::new(),
             debug: if debug > 0 { 1 } else { 0 }, noted: 0.0, failures: HashMap::new(), failed: None,
+            #[cfg(feature = "measure")]
+            measured_news: Vec::new(),
         }
     }
     pub fn seat(&self) -> u8 {
@@ -168,6 +181,33 @@ impl Online {
             "status": format!("{:?}", self.status), "code": self.code, "error": self.error, "key": self.key, "seat": self.seat, "names": self.names,
             "stall": self.stall.as_ref().map(|s| platform::now() - s.since), "delay": self.delay, "margin": self.margin, "failed": failed, "fight": fight,
         })
+    }
+    #[cfg(feature = "measure")]
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    #[cfg(feature = "measure")]
+    pub fn room_code(&self) -> String {
+        self.code.clone()
+    }
+    #[cfg(feature = "measure")]
+    pub fn margin(&self) -> f64 {
+        self.margin
+    }
+    #[cfg(feature = "measure")]
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+    #[cfg(feature = "measure")]
+    pub fn sees_foe(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| matches!(f.sight.sight.foe, Foe::Visible(_)))
+    }
+    /// Lets the keys keep pace with the server, which plays and tells this many times a second.
+    fn follow_rate(&mut self, updates: u32) {
+        let every = (120 / updates.max(1)).clamp(1, 12);
+        if every != self.every {
+            (self.every, self.margin) = (every, spare(every));
+        }
     }
     fn beat(&self, n: &News) -> Beat {
         let need = &n.sight.need;
@@ -577,6 +617,9 @@ impl Ui {
     fn sync(&mut self, news: Vec<News>) {
         let Some(link) = &self.online.link else { return };
         let (room, seats, mine) = (link.room(), link.seats(), link.fleet());
+        if let Some(updates) = link.updates() {
+            self.online.follow_rate(updates);
+        }
         let me = seats.iter().find(|s| s.me);
         let (Some(room), Some(me)) = (room, me) else {
             // The server removed this player, most likely after 30 seconds without a connection.
@@ -751,8 +794,12 @@ impl Ui {
             fight.steady.1 = now + row.countdown.max(0.0);
         }
         let good = rests || sent.is_none_or(|k| k == me.keys);
-        let margin = self.online.margin;
-        self.online.margin = if good { (margin - 0.005).max(8.0) } else { (margin + 2.0).min(30.0) };
+        #[cfg(feature = "measure")]
+        self.online.measured_news.push((row.heard, good));
+        let (margin, least) = (self.online.margin, spare(self.online.every));
+        // It sinks by one step in about seven seconds.
+        let sinks = f64::from(step.saturating_sub(fight.sight.step)) * 0.00125;
+        self.online.margin = if good { (margin - sinks).max(least) } else { (margin + 2.0).clamp(least, 30.0) };
         // Once keys have arrived they are played as sent. Late ones cost a few steps, so this points to the connection.
         self.ensure(good, "the server plays the keys that were sent", || format!("{step} {sent:?} {}", me.keys));
         let ahead = fight.step.map_or(0, |s| i64::from(s) - i64::from(step));
@@ -987,6 +1034,10 @@ impl Ui {
         }
     }
 
+    #[cfg(feature = "measure")]
+    pub fn relay_ask(&mut self, request: Request) {
+        self.ask(request, Ask::Nothing);
+    }
     /// Takes the test through a match against a player that is a script. Returns true after the first skirmish.
     #[cfg(feature = "measure")]
     pub fn bench_online(&mut self) -> bool {
@@ -1058,9 +1109,9 @@ impl Ui {
                 f.batch.clear();
             }
             // Small differences are made up by running slightly faster or slower. The smallest are left alone, for a
-            // steady picture.
-            let off = aim - f64::from(step);
-            for _ in 0..self.steps(sec * (1.0 + if off.abs() < 4.0 { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) })) {
+            // steady picture. Where keys have little time to spare, a difference matters sooner.
+            let (off, small) = (aim - f64::from(step), f64::from(self.online.every).max(1.5));
+            for _ in 0..self.steps(sec * (1.0 + if off.abs() < small { 0.0 } else { clamp(off / 60.0, -0.1, 0.1) })) {
                 f.mask = self.read_keys(0) & ((1 << ACTIONS) - 1);
                 self.pending.clear();
                 // The server has paused, or its news is held up. It would refuse keys from here on.
@@ -1072,7 +1123,7 @@ impl Ui {
                 step += 1;
             }
             f.step = Some(step);
-            while f.batch.len() >= 4 {
+            while f.batch.len() >= self.online.every as usize {
                 let first = step - f.batch.len() as u32;
                 let keys = f.batch.drain(..f.batch.len().min(60)).collect();
                 if let Some(link) = &self.online.link {
@@ -1282,7 +1333,7 @@ impl Ui {
         let ahead = f.step.map_or(0, |s| i64::from(s) - i64::from(step));
         let lines = [
             format!("ROUND TRIP {:.0} MS   NEWS {:.0} MS OLD   AHEAD {ahead} STEPS", o.delay * 1000.0, (now - f.sight.heard) * 1000.0),
-            format!("STEP {step}   KEYS {}   SERVER {}   SPARE {:.0}", f.mask, f.sight.sight.me.keys, o.margin),
+            format!("STEP {step}   KEYS {}   SERVER {}   SPARE {:.0}   UPDATES {} A SECOND", f.mask, f.sight.sight.me.keys, o.margin, 120 / o.every),
             o.failed.map_or("NO FAILED CHECKS".into(), |(t, rule)| format!("LAST FAILED CHECK {:.0} S AGO: {}", now - t, rule.to_uppercase())),
         ];
         let failed = o.failed.is_some();
@@ -1349,6 +1400,21 @@ mod tests {
             all.push(diff(sim.ship(1).angle - truth[step as usize], TAU).to_degrees().abs());
         }
         all
+    }
+
+    #[test]
+    fn sends_keys_as_often_as_the_server_plays() {
+        let at = |updates| {
+            let mut o = Online::new();
+            o.follow_rate(updates);
+            (o.every, o.margin)
+        };
+        assert_eq!([at(30), at(60), at(120), at(10)], [(4, 8.0), (2, 4.0), (1, 2.0), (12, 24.0)]);
+        // A connection that needs more time keeps it while the rate stays the same.
+        let mut o = Online::new();
+        o.margin = 14.0;
+        o.follow_rate(30);
+        assert_eq!(o.margin, 14.0);
     }
 
     #[test]

@@ -21,7 +21,7 @@ thread_local! {
     static REPORTED: RefCell<HashMap<(u64, &'static str), i64>> = RefCell::default();
 }
 
-/// Logs a problem, but the same one at most every ten seconds, because a fight has 30 ticks a second.
+/// Logs a problem, but the same one at most every ten seconds, because a fight has 30 ticks a second or more.
 pub fn report(ctx: &ReducerContext, room: u64, problem: &'static str, details: &str) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
     let repeated = REPORTED.with_borrow_mut(|all| {

@@ -8,6 +8,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[sats(crate = __lib)]
 pub struct RulesInfo {
     pub version: u32,
+    pub updates: u32,
 }
 
 impl __sdk::InModule for RulesInfo {
@@ -19,6 +20,7 @@ impl __sdk::InModule for RulesInfo {
 /// Provides typed access to columns for query building.
 pub struct RulesInfoCols {
     pub version: __sdk::__query_builder::Col<RulesInfo, u32>,
+    pub updates: __sdk::__query_builder::Col<RulesInfo, u32>,
 }
 
 impl __sdk::__query_builder::HasCols for RulesInfo {
@@ -26,6 +28,7 @@ impl __sdk::__query_builder::HasCols for RulesInfo {
     fn cols(table_name: &'static str) -> Self::Cols {
         RulesInfoCols {
             version: __sdk::__query_builder::Col::new(table_name, "version"),
+            updates: __sdk::__query_builder::Col::new(table_name, "updates"),
         }
     }
 }
